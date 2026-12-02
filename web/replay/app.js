@@ -19,7 +19,7 @@ const READ_TOOLS = new Set([
 const WRITE_TOOLS = new Set([
   'craft_equipment', 'purchase_upgrade', 'allocate_experience',
   'recruit_adventurer', 'dismiss_adventurer', 'equip_item', 'unequip_item',
-  'end_turn',
+  'end_turn', 'exchange_materials',
 ]);
 
 const NOTICE_TOOLS = new Set(['write_memo']);
@@ -64,7 +64,7 @@ const DOM = {
   btnNextTurn: $('#btnNextTurn'), btnLast: $('#btnLast'), speedSelect: $('#speedSelect'),
   stepBarFill: $('#stepBarFill'),
   ovTurn: $('#ovTurn'), ovMaxTurn: $('#ovMaxTurn'), ovGold: $('#ovGold'), ovExp: $('#ovExp'),
-  ovMaterials: $('#ovMaterials'), ovParty: $('#ovParty'), ovScore: $('#ovScore'), ovRank: $('#ovRank'),
+  ovMaterials: $('#ovMaterials'), ovParty: $('#ovParty'), ovRank: $('#ovRank'),
   ovStats: $('#ovStats'),
   actionToast: $('#actionToast'), battleOverlay: $('#battleOverlay'), battleStage: $('#battleStage'),
   chartOverlay: $('#chartOverlay'), rankChartCanvas: $('#rankChart'), btnRankChart: $('#btnRankChart'), chartClose: $('#chartClose'),
@@ -75,18 +75,19 @@ const DOM = {
 // ============================================================================
 async function init() {
   bindEvents();
-  const runIds = await loadRunList();
   const hash = window.location.hash;
-  if (hash.startsWith('#run=')) {
-    const runId = decodeURIComponent(hash.slice(5));
-    if (runIds.has(runId)) {
-      DOM.runSelector.value = runId;
-      await loadReplay(runId, Number(new URLSearchParams(window.location.search).get('turn')));
-    } else {
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      setStatus(`找不到跑局: ${runId}`, true);
-    }
+  const runId = hash.startsWith('#run=') ? decodeURIComponent(hash.slice(5)) : null;
+  if (runId) {
+    const option = document.createElement('option');
+    option.value = runId; option.textContent = runId;
+    DOM.runSelector.appendChild(option);
+    DOM.runSelector.value = runId;
   }
+  const runList = loadRunList();
+  if (runId) {
+    await loadReplay(runId, Number(new URLSearchParams(window.location.search).get('turn')));
+  }
+  await runList;
 }
 
 function bindEvents() {
@@ -124,6 +125,7 @@ async function loadRunList() {
   const runIds = new Set();
   try {
     const r = await fetch('/api/llm/runs'); const d = await r.json();
+    const selected = DOM.runSelector.value;
     DOM.runSelector.innerHTML = '<option value="">— 选择 LLM 跑局 —</option>';
     (d.runs||[]).forEach(run => {
       const o = document.createElement('option'); o.value = run.run_id;
@@ -133,6 +135,12 @@ async function loadRunList() {
       o.textContent = `${(run.created_at||'').slice(0,15)}${model} · ${run.preset||'?'} · T${run.turns} · ${run.status}${rank}${run.has_observations?' 📷':''}`;
       DOM.runSelector.appendChild(o);
     });
+    if (selected && !runIds.has(selected)) {
+      const option = document.createElement('option');
+      option.value = selected; option.textContent = selected;
+      DOM.runSelector.appendChild(option);
+    }
+    DOM.runSelector.value = selected;
   } catch(e) { console.error(e); }
   return runIds;
 }
@@ -1111,7 +1119,7 @@ function renderTimeline() {
 // ============================================================================
 function renderOverview() {
   const obs = getEffectiveObservation();
-  if (!obs) { DOM.ovTurn.textContent='—';DOM.ovMaxTurn.textContent='—';DOM.ovGold.textContent='—';DOM.ovExp.textContent='—';DOM.ovMaterials.textContent='—';DOM.ovParty.textContent='—';DOM.ovScore.textContent='—';DOM.ovStats.textContent='—'; return; }
+  if (!obs) { DOM.ovTurn.textContent='—';DOM.ovMaxTurn.textContent='—';DOM.ovGold.textContent='—';DOM.ovExp.textContent='—';DOM.ovMaterials.textContent='—';DOM.ovParty.textContent='—';DOM.ovRank.textContent='—';DOM.ovStats.textContent='—'; return; }
   DOM.ovTurn.textContent = obs.turn||(S.currentTurnIdx+1);
   DOM.ovMaxTurn.textContent = obs.max_turns||'—';
   DOM.ovGold.textContent = fmt(obs.gold);
@@ -1122,7 +1130,6 @@ function renderOverview() {
     ? matEntries.map(([k,v]) => `<span class="mat-chip" title="${esc(matLabel(k))}">${matIcon(k)}${fmt(v)}</span>`).join(' ')
     : '<span class="muted">无材料</span>';
   const advs = obs.adventurers||[]; DOM.ovParty.textContent = `${advs.length}/${obs.party_size_limit||'?'}`;
-  if (S.replay&&S.replay.score) { DOM.ovScore.textContent = S.replay.score.total_score||S.replay.score.score||'—'; } else { DOM.ovScore.textContent='—'; }
   // Per-turn rank score with fallback to overall
   const curTurn = currentTurn();
   const turnRank = curTurn && curTurn.rank_score != null ? Math.round(curTurn.rank_score) : (S.replay&&S.replay.score&&S.replay.score.rank_score!=null ? Math.round(S.replay.score.rank_score) : null);
@@ -1221,7 +1228,7 @@ function adventurerCard(a, refs) {
 function equipSlot(sl, refs) {
   const it=sl.item;
   return it
-    ? `<div class="equip-slot filled" title="${esc(it.name||sl.slot)}${refId(refs,'equipment',it.instance_id)||''}"><span class="slot-placeholder">${esc((it.name||sl.slot)[0])}</span></div>`
+    ? `<div class="equip-slot filled" title="${esc(it.name||sl.slot)}${refId(refs,'equipment',it.instance_id)||''}">${equipmentIconHtml(it)}</div>`
     : `<div class="equip-slot" title="${esc(sl.slot||'')}"><span class="slot-placeholder">${esc(slotIcon(sl.slot))}</span></div>`;
 }
 
@@ -1254,10 +1261,15 @@ function monsterCard(m, refs) {
 }
 
 function renderInventory(items, refs) { DOM.inventoryCards.innerHTML = items.length ? items.map(e=>inventoryCard(e,refs)).join('') : '<div class="empty-state"><span class="muted">无装备</span></div>'; }
+function equipmentIconHtml(item) {
+  return item.template_id
+    ? `<img class="equipment-icon" src="/assets/icons/equipment/${encodeURIComponent(item.template_id)}.webp" alt="" loading="lazy" />`
+    : `<span class="slot-placeholder">${esc((item.name||'?')[0])}</span>`;
+}
 function inventoryCard(eq, refs) {
   const rid=refId(refs,'equipment',eq.instance_id); const s=eq.stats||{}; const sk=eq.skills||[];
   return `<div class="entity-card" data-id="${esc(eq.instance_id)}">
-    <div class="card-header"><div class="avatar-slot equipment"><div class="avatar-placeholder">${esc((eq.name||'?')[0])}</div></div><div class="card-info"><div class="card-name">${esc(eq.name||'?')}</div><div class="card-subtitle">${esc(eq.slot||'')} · ${eq.equipped_by?'已装备':'空闲'}${rid?' · ID '+rid:''}</div></div></div>
+    <div class="card-header"><div class="avatar-slot equipment">${equipmentIconHtml(eq)}</div><div class="card-info"><div class="card-name">${esc(eq.name||'?')}</div><div class="card-subtitle">${esc(eq.slot||'')} · ${eq.equipped_by?'已装备':'空闲'}${rid?' · ID '+rid:''}</div></div></div>
     ${Object.keys(s).length?`<div class="card-stats">${Object.entries(s).map(([k,v])=>statCell(statLabel(k),v)).join('')}</div>`:''}
     ${sk.length?`<div class="skill-chips">${sk.map(sk=>`<span class="skill-chip">${esc(sk.name||sk.skill_id)}</span>`).join('')}</div>`:''}
   </div>`;
@@ -1270,7 +1282,14 @@ function renderRecipes(recipes, refs) {
 }
 function renderUpgrades(upgrades, refs) {
   DOM.upgradeList.innerHTML = upgrades.length
-    ? upgrades.map(u=>{const rid=refId(refs,'upgrade',u.upgrade_id);const st=u.unlocked?'✅ 已解锁':u.can_purchase?'💰 可购买':'🔒 不可购买';const prereq=upgradePrereqText(upgrades, u.required_upgrade_ids);return`<div class="list-item" data-id="${esc(u.upgrade_id)}" style="opacity:${u.unlocked?1:u.can_purchase?0.8:0.5}"><div class="name">${rid?'['+rid+'] ':''}${esc(u.name)}</div><div class="detail">属性:${fmtMap(u.stats)} · 上限+${fmt(u.party_size_bonus)}${prereq?`<br>前置：${prereq}`:''}</div><div class="cost">${st} · 💰${fmt(u.gold_cost)}</div></div>`;}).join('')
+    ? upgrades.map(u=>{
+      const rid=refId(refs,'upgrade',u.upgrade_id);
+      const st=u.unlocked?'✅ 已解锁':u.missing?.exclusive_upgrade_ids?.length?'🔒 互斥锁定':u.can_purchase?'💰 可购买':'🔒 不可购买';
+      const prereq=upgradePrereqText(upgrades, u.required_upgrade_ids);
+      const branches={common:'公共',economy:'经营',martial:'武备',survival:'生存',arcane:'奥术'};
+      const extra=u.branch?`<div class="detail">${esc(branches[u.branch]||u.branch)} · 第${fmt(u.tier)}阶<br>${esc(u.description||'')}<br>材料:${fmtMap(u.material_costs)} · 公共经验:${fmt(u.experience_cost)}${u.exclusive_upgrade_ids?.length?`<br>互斥：${upgradePrereqText(upgrades,u.exclusive_upgrade_ids)}`:''}${u.skills?.length?`<br>${u.skills.map(sk=>`<span class="skill-chip" title="${esc(skillTip(sk))}">${esc(sk.name)}</span>`).join(' ')}`:''}</div>`:'';
+      return`<div class="list-item" data-id="${esc(u.upgrade_id)}" style="opacity:${u.unlocked?1:u.can_purchase?0.8:0.5}"><div class="name">${rid?'['+rid+'] ':''}${esc(u.name)}</div><div class="detail">属性:${fmtMap(u.stats)} · 上限+${fmt(u.party_size_bonus)}${prereq?`<br>前置：${prereq}`:''}</div>${extra}<div class="cost">${st} · 💰${fmt(u.gold_cost)}</div></div>`;
+    }).join('')
     : '<div class="muted" style="padding:8px">无升级</div>';
 }
 
@@ -1472,19 +1491,21 @@ const MATERIAL_LABELS = {
   beast_hide: '兽皮', sharp_claw: '利爪', arcane_dust: '奥术之尘',
   spider_silk: '蛛丝', mithril_shard: '秘银碎片', dragon_scale: '龙鳞',
   demon_core: '恶魔核心', soul_shard: '灵魂碎片', dragon_blood: '龙血',
+  siege_core: '破城核心', aegis_core: '不屈核心', renewal_core: '轮回核心',
 };
 const MATERIAL_ICONS = {
   iron_ore: '🪨', wood: '🪵', leather: '🟫', herb: '🌿', bone: '🦴',
   beast_hide: '🟫', sharp_claw: '🗡️', arcane_dust: '✨',
   spider_silk: '🕸️', mithril_shard: '💠', dragon_scale: '🐉',
   demon_core: '💜', soul_shard: '👻', dragon_blood: '🩸',
+  siege_core: '💥', aegis_core: '🛡️', renewal_core: '🌅',
 };
 function matLabel(k) { return MATERIAL_LABELS[k] || k; }
 function matIcon(k) { return MATERIAL_ICONS[k] || '📦'; }
 function upgradePrereqText(upgrades, ids) { if (!ids || !ids.length) return ''; return ids.map((id) => { const u = upgrades.find((g) => g.upgrade_id === id); return u ? u.name : id; }).join('、'); }
 function fmtRankScore(v) { return v == null ? '—' : Number(v).toLocaleString(undefined, { maximumFractionDigits: 1 }); }
 function fmtPct(v) { return v == null ? '—' : `${(Number(v) * 100).toFixed(1)}%`; }
-function slotIcon(s) { const m={main_hand:'⚔️',off_hand:'🛡️',two_hand:'🗡️',helmet:'⛑️',armor:'🛡️',boots:'👢',accessory:'💍'}; return m[s]||'?'; }
+function slotIcon(s) { const m={main_hand:'⚔️',off_hand:'🛡️',two_hand:'🗡️',helmet:'⛑️',armor:'🛡️',boots:'👢',accessory:'💍',ultimate:'🔱'}; return m[s]||'?'; }
 function fmtMap(o) {
   if(!o||!Object.keys(o).length) return '—';
   return Object.entries(o).map(([k,v]) => {
@@ -1498,7 +1519,7 @@ function displayLabel(k) { return isStatKey(k) ? statLabel(k) : matLabel(k); }
 function skillTip(s){
   const p=[];
   const kindMap={active:'主动',passive:'被动'};
-  if(s.kind) p.push('类型:'+(kindMap[s.kind]||s.kind));
+  if(s.kind) p.push('类型:'+(s.trigger==='action_start'?'自动回复，自身行动开始，不占主动选择，不额外普攻':kindMap[s.kind]||s.kind));
   if(s.mp_cost!=null) p.push('MP:'+s.mp_cost);
   if(s.condition) p.push('条件:'+condText(s.condition));
   if(s.effects){
@@ -1545,6 +1566,7 @@ function effectText(e){
   if(t==='heal') return '为'+tgt+'恢复'+num(v)+'点HP';
   if(t==='heal_percent') return '为'+tgt+'恢复'+pct(v)+'最大HP';
   if(t==='mp_restore') return '为'+tgt+'恢复'+num(v)+'点MP';
+  if(t==='mp_restore_percent') return '为'+tgt+'恢复'+pct(v)+'最大MP'+(e.minimum?'，至少'+num(e.minimum)+'MP':'');
   if(t==='damage_bonus') return '额外+'+num(v)+'伤害';
   if(t==='true_damage') return '造成'+num(v)+'点无视防御伤害';
   if(t==='atk_ratio_damage') return '造成攻击力的'+pct(v)+'作为无视防御伤害';
@@ -1594,6 +1616,7 @@ function toolLabel(name) {
     preview_battle: '预览战斗',
     preview_team_power: '预览战力',
     craft_equipment: '制作装备',
+    exchange_materials: '兑换材料',
     purchase_upgrade: '购买升级',
     allocate_experience: '分配经验',
     recruit_adventurer: '招募冒险者',

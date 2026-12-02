@@ -4,8 +4,9 @@ import json
 import re
 from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Callable, Mapping, Protocol, Sequence
@@ -15,12 +16,14 @@ from guild_manager_bench.bench.llm.archive import (
     resume_llm_run_archive,
     start_llm_run_archive,
 )
-from guild_manager_bench.bench.llm.formatting import skill_summary, skill_summary_lines
+from guild_manager_bench.bench.llm.formatting import class_restriction_text, skill_summary, skill_summary_lines, tactics_summary_lines
+from guild_manager_bench.bench.llm.information_formatting import battle_log_lines, forecast_lines
+from guild_manager_bench.bench.llm.catalog import recipe_summary_lines, upgrade_summary_lines
 from guild_manager_bench.bench.llm.harness import (
     MemoStore,
     TurnToolHarness,
-    memo_entries_from_tool_steps,
 )
+from guild_manager_bench.bench.llm.preparation_plan import PREPARATION_TOOLS
 from guild_manager_bench.bench.llm.prompts import (
     DEFAULT_OBJECTIVE,
     build_endgame_system_prompt,
@@ -35,7 +38,7 @@ from guild_manager_bench.bench.llm.trace import (
     ToolCallRecord,
     TurnTrace,
 )
-from guild_manager_bench.bench.metrics import compute_rank_score, monster_combat_power, score_final_state
+from guild_manager_bench.bench.metrics import compute_rank_score_breakdown, monster_combat_power, score_final_state
 from guild_manager_bench.game.loader import load_game_definition
 from guild_manager_bench.game.models import CombatStats
 from guild_manager_bench.game.presets import describe_data_source, verify_data_source
@@ -78,7 +81,11 @@ class LlmAgentResponse:
 
 
 class LlmTurnAgent(Protocol):
-    """模型适配器协议。"""
+    """模型适配器协议。
+
+    可选实现 ``bind_session(session_id)``：跑局会将游戏会话 id 同步给适配器，
+    以便同一局（含续跑）的所有请求复用同一个网关会话路由标识。
+    """
 
     def respond(
         self,
@@ -90,6 +97,7 @@ class LlmTurnAgent(Protocol):
 
 
 EventSink = Callable[[dict[str, Any]], None]
+_MonsterPowerEvaluator = Callable[[CombatStats, tuple[Skill, ...]], float]
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +124,22 @@ class LlmRunConfig:
         _require_optional_int("scoring_seed", self.scoring_seed)
 
 
+def _bind_agent_session(agent: LlmTurnAgent, session_id: str) -> None:
+    """将游戏会话 id 同步给模型适配器（若其支持）。
+
+    OpenCode Go 等网关要求每个会话携带稳定的 ``x-opencode-session`` 头，
+    绑定后同一局（含 ``--resume`` 续跑）的路由与 prompt cache 保持一致。
+    用户通过 ``--session-id`` 或环境变量显式指定会话标识时不覆盖。
+    """
+
+    bind = getattr(agent, "bind_session", None)
+    if not callable(bind):
+        return
+    if getattr(getattr(agent, "config", None), "session_id_explicit", False):
+        return
+    bind(session_id)
+
+
 def run_llm_game(
     agent: LlmTurnAgent,
     *,
@@ -125,21 +149,40 @@ def run_llm_game(
     event_sink: EventSink | None = None,
     resume_archive_dir: str | Path | None = None,
     data_source: Mapping[str, Any] | None = None,
+    recovery=None,
 ) -> LlmGameRun:
     """运行一整局 LLM agent benchmark。"""
 
+    from guild_manager_bench.bench.protocols import (
+        protocol_metadata, run_frozen_full, verify_resume_protocol,
+    )
+
+    import sys
     config = config or LlmRunConfig()
-    definition = _definition_for_config(data_dir, config)
+    if recovery is not None:
+        resume_archive_dir = recovery.directory
     data_source = (
         dict(data_source)
         if data_source is not None
         else describe_data_source(data_dir)
     )
+    if data_source.get("preset") == "full":
+        return run_frozen_full(
+            agent, data_dir=data_dir, config=config, session_id=session_id,
+            event_sink=event_sink, resume_archive_dir=resume_archive_dir, recovery=recovery,
+        )
+    definition = _definition_for_config(data_dir, config)
     data_source = _data_source_with_effective_seeds(data_source, definition)
+    data_source.update(protocol_metadata(data_dir, definition, config))
+    if recovery is not None:
+        recovery.validate(data_source)
+    elif resume_archive_dir is not None:
+        verify_resume_protocol(resume_archive_dir, data_source)
     tools = GuildManagerTools(definition)
     resume = (
         None
         if resume_archive_dir is None
+        else recovery.restore(tools, sys.modules[__name__], data_source) if recovery is not None
         else _restore_from_replay_archive(tools, resume_archive_dir, data_source)
     )
     if resume is None:
@@ -152,15 +195,15 @@ def run_llm_game(
     else:
         session_id = resume["session_id"]
         traces = list(resume["traces"])
-        memo_store = MemoStore(entries=list(resume["memo_entries"]))
-        archive_writer = _resume_archive(
-            config,
-            agent,
-            resume_archive_dir,
-            resume["replay"],
-            data_source,
-        )
+        memo_store = resume["memo_store"]
+        if recovery is not None:
+            archive_writer = recovery.writer(sys.modules[__name__], config, agent, resume_archive_dir, resume["replay"], data_source)
+        else:
+            archive_writer = _resume_archive(config, agent, resume_archive_dir, resume["replay"], data_source)
         initial_observation = tools.get_observation(session_id)["observation"]
+
+    _bind_agent_session(agent, session_id)
+    power_evaluator = _cached_monster_power(definition)
 
     def emit(event: dict[str, Any]) -> None:
         if archive_writer is not None and _should_archive_event(event):
@@ -177,6 +220,7 @@ def run_llm_game(
                 turns=list(traces),
             ),
             definition,
+            power_evaluator=power_evaluator,
         )
 
     _emit(
@@ -203,6 +247,13 @@ def run_llm_game(
                 stats=initial_stats,
                 last_rank_score=next(
                     (t.rank_score for t in reversed(traces) if t.rank_score is not None),
+                    None,
+                ),
+                last_adventurer_rank_scores=next(
+                    ({"turn": t.turn, "scores": t.adventurer_rank_scores}
+                     if t.adventurer_rank_scores is not None else None
+                     for t in reversed(traces)
+                     if t.status == "completed" and t.rank_score is not None),
                     None,
                 ),
             )
@@ -241,6 +292,18 @@ def run_llm_game(
         max_tool_calls=config.max_tool_calls_per_turn,
         max_battle_preview_per_turn=tools.definition.llm_tools.max_battle_preview_per_turn,
         turn_recovery_rules=initial_observation.get("turn_recovery_rules"),
+        scoring_rules=asdict(tools.definition.scoring),
+        talent_tree_enabled=tools.definition.content.has_talent_tree,
+        tactics_enabled=tools.definition.llm_tools.expose_tactics,
+        battle_log_enabled=tools.definition.llm_tools.expose_battle_log,
+        forecast_enabled=tools.definition.llm_tools.expose_forecast,
+        expose_battle_preview=tools.definition.llm_tools.expose_battle_preview,
+        monster_refresh_rules=initial_observation.get("monster_refresh"),
+        challenge_rules={
+            "start_turn": min(c.min_turn for c in tools.definition.content.challenge_archetypes),
+            "last_hunt_turn": tools.definition.rules.max_turns - 1,
+            "unique_challenge_classes": tools.definition.rules.unique_challenge_classes,
+        } if tools.definition.content.challenge_archetypes else None,
     )
 
     try:
@@ -269,7 +332,7 @@ def run_llm_game(
                         traces=traces,
                         final_observation=observation,
                         score=score,
-                        stats=_compute_run_stats(run, definition),
+                        stats=_compute_run_stats(run, definition, power_evaluator=power_evaluator),
                     )
                     _emit(emit, "run_completed", run=_run_summary(run))
                     return run
@@ -308,16 +371,19 @@ def run_llm_game(
                 if turn_trace.status == "completed":
                     _emit(emit, "scoring_started", scope="turn", turn=turn_trace.turn)
                     scoring_started = perf_counter()
-                    turn_trace.rank_score = compute_rank_score(
+                    rank_result = compute_rank_score_breakdown(
                         tools.definition,
                         tools.get_state(session_id),
                         executor=rank_executor,
                     )
+                    turn_trace.rank_score = rank_result.rank_score
+                    turn_trace.adventurer_rank_scores = dict(rank_result.per_adventurer_score)
                     _emit(
                         emit,
                         "turn_scored",
                         turn=turn_trace.turn,
                         rank_score=turn_trace.rank_score,
+                        adventurer_rank_scores=turn_trace.adventurer_rank_scores,
                         duration_ms=round((perf_counter() - scoring_started) * 1000, 3),
                     )
                     turn_retry_count = 0
@@ -344,7 +410,7 @@ def run_llm_game(
                         traces=traces,
                         final_observation=final_observation,
                         failure_reason=turn_trace.failure_reason,
-                        stats=_compute_run_stats(run, definition),
+                        stats=_compute_run_stats(run, definition, power_evaluator=power_evaluator),
                     )
                     _emit(emit, "run_failed", run=_run_summary(run))
                     return run
@@ -391,18 +457,24 @@ def run_llm_turn(
     memo_store = memo_store or MemoStore()
     observation = tools.get_observation(session_id)["observation"]
     previous_turn_event = _previous_turn_event(tools, session_id)
+    turn_harness = TurnToolHarness(
+        tools,
+        session_id,
+        max_tool_calls=config.max_tool_calls_per_turn,
+        max_battle_preview_per_turn=tools.definition.llm_tools.max_battle_preview_per_turn,
+        endgame_start_turn=tools.definition.llm_tools.endgame_start_turn,
+        memo_store=memo_store,
+    )
     prompt = build_turn_prompt(
         observation,
         previous_turn_event=previous_turn_event,
-        memo_entries=memo_store.consume(),
+        memo=memo_store.snapshot(),
         endgame_start_turn=tools.definition.llm_tools.endgame_start_turn,
+        turn_start_rank_score=turn_harness.turn_start_rank_score,
     )
     messages: list[dict[str, Any]] = []
     if system_prompt:
         messages.append({"role": "system", "content": system_prompt})
-    endgame_system_prompt = _endgame_system_prompt_for_turn(tools, observation)
-    if endgame_system_prompt:
-        messages.append({"role": "system", "content": endgame_system_prompt})
     messages.append({"role": "user", "content": prompt})
     turn_trace = TurnTrace(
         turn=observation["turn"],
@@ -418,14 +490,6 @@ def run_llm_turn(
         observation=observation,
     )
     _notify_trace_update(trace_update, turn_trace)
-    turn_harness = TurnToolHarness(
-        tools,
-        session_id,
-        max_tool_calls=config.max_tool_calls_per_turn,
-        max_battle_preview_per_turn=tools.definition.llm_tools.max_battle_preview_per_turn,
-        endgame_start_turn=tools.definition.llm_tools.endgame_start_turn,
-        memo_store=memo_store,
-    )
 
     empty_responses = 0
     failed_end_turns = 0
@@ -628,8 +692,29 @@ def _restore_from_replay_archive(
         "session_id": session_id,
         "replay": replay,
         "traces": _traces_from_replay(replay),
-        "memo_entries": memo_entries_from_tool_steps(_sequence(replay.get("turns"))),
+        "memo_store": _memo_store_from_replay(replay),
     }
+
+
+def _memo_store_from_replay(replay: Mapping[str, Any]) -> MemoStore:
+    """按顺序恢复已完成回合的备忘更新，不继承失败或回滚的尝试。"""
+    store = MemoStore()
+    for turn in _sequence(replay.get("turns")):
+        if not isinstance(turn, Mapping) or turn.get("status") != "completed":
+            continue
+        store.expire(turn["turn"])
+        for step in _sequence(turn.get("steps")):
+            if (
+                isinstance(step, Mapping)
+                and step.get("type") == "tool_result"
+                and step.get("name") == "write_memo"
+                and _replay_tool_step_succeeded(step)
+            ):
+                store.apply(_replay_tool_arguments(step), turn=turn["turn"])
+    final = replay.get("final_observation")
+    if isinstance(final, Mapping):
+        store.expire(final["turn"])
+    return store
 
 
 def _read_replay(path: Path) -> dict[str, Any]:
@@ -651,6 +736,17 @@ def _replay_confirmed_tool_result(
     if name not in _STATE_MUTATING_TOOL_NAMES:
         return
     if not _replay_tool_step_succeeded(step):
+        return
+
+    if name == "execute_plan":
+        result = step.get("result", {})
+        if result.get("already_executed") is True:
+            return
+        events = result.get("events")
+        if not isinstance(events, list) or not events:
+            raise ValueError("已执行方案缺少逐步动作记录，无法恢复")
+        harness.tools.restore_preparations(harness.session_id, [event["action"] for event in events])
+        harness.refresh_refs()
         return
 
     arguments = _replay_tool_arguments(step)
@@ -821,6 +917,8 @@ def _trace_from_replay_turn(turn: Mapping[str, Any]) -> TurnTrace:
     rank_score = turn.get("rank_score")
     if isinstance(rank_score, (int, float)):
         trace.rank_score = float(rank_score)
+    if isinstance(turn.get("adventurer_rank_scores"), Mapping):
+        trace.adventurer_rank_scores = dict(turn["adventurer_rank_scores"])
     return trace
 
 
@@ -854,6 +952,9 @@ def _format_tool_result_for_model(name: str, result: Mapping[str, Any]) -> str:
     lines: list[str] = []
     if ok is False:
         lines.append(f"失败 {name}：{result.get('error', '未知错误')}")
+        if name == "write_memo" and isinstance(result.get("memo"), Mapping):
+            memo = result["memo"]
+            lines.append(f"备忘未修改，已用 {memo['used_chars']}/{memo['max_chars']} 字符。")
         event = result.get("event")
         if isinstance(event, Mapping) and event.get("summary"):
             lines.append(f"事件: {event['summary']}")
@@ -864,6 +965,26 @@ def _format_tool_result_for_model(name: str, result: Mapping[str, Any]) -> str:
         _append_party_result_lines(lines, result, _result_refs(result))
     elif name == "get_monsters":
         _append_monsters_result_lines(lines, result, _result_refs(result))
+    elif name == "preview_monster_refresh":
+        lines[0] = f"成功 preview_monster_refresh：仅预览，刷新费用{result['gold_cost']}金币。"
+        lines.append("未扣费，怪池未变。refresh:编号不可用于操作。")
+        lines.append("重复预览和改变锁定名单不会重抽其他位置，实际刷新后才能预览下一批。")
+        if not result["can_afford"]:
+            lines.append("金币不足，不能实际刷新。")
+        for monster in result["monsters"]:
+            stats = monster["stats"]
+            lines.append(
+                f"- {monster['refresh_ref']} {monster['name']} {'保留' if monster['preserved'] else '替换候选'} "
+                f"HP {stats['hp']} MP {stats['mp']} 攻击 {stats['attack']} 防御 {stats['defense']} 速度 {stats['speed']} "
+                f"奖励 {_reward_inline(monster['reward'])}"
+            )
+            _append_skill_lines(lines, monster.get("skills"), indent="  ")
+    elif name == "refresh_monsters":
+        event = result["event"]
+        lines[0] = f"成功 refresh_monsters：{event['summary']}"
+        _append_changes_lines(lines, event.get("changes"), _result_refs(result))
+        _append_monsters_result_lines(lines, result, _result_refs(result))
+        lines.append(f"下次刷新{result['monster_refresh']['next_gold_cost']}金币。")
     elif name == "get_crafting":
         _append_crafting_result_lines(lines, result, _result_refs(result))
     elif name == "get_inventory":
@@ -872,21 +993,36 @@ def _format_tool_result_for_model(name: str, result: Mapping[str, Any]) -> str:
         _append_upgrades_result_lines(lines, result, _result_refs(result))
     elif name == "get_recruitment":
         _append_recruitment_result_lines(lines, result, _result_refs(result))
+    elif name == "get_battle_log":
+        lines.extend(battle_log_lines(result))
+    elif name == "get_forecast":
+        lines.extend(forecast_lines(result))
     elif name == "get_events" and isinstance(result.get("events"), Sequence):
         _append_events_lines(lines, result["events"])
+    elif name == "preview_hunts":
+        _append_hunts_preview_lines(lines, result, result.get("_preview_refs", _result_refs(result)))
     elif name == "preview_battle" and isinstance(result.get("preview"), Mapping):
         _append_battle_preview_lines(lines, result["preview"], _result_refs(result))
     elif name == "preview_team_power" and result.get("ok") is True:
-        _append_team_power_preview_lines(lines, result, _result_refs(result))
+        _append_team_power_preview_lines(lines, result)
+    elif name == "execute_plan":
+        if result["already_executed"]:
+            lines[0] = "成功 execute_plan：该方案已提交，返回已有结果，未重复执行且未扣调用预算。"
+        else:
+            lines[0] = f"成功 execute_plan：已提交{result['operation_count']}步方案，未扣调用预算。"
+            for event in result["events"]:
+                lines.append(event["summary"])
+                _append_changes_lines(lines, event.get("changes"), _result_refs(result))
     elif name == "write_memo" and isinstance(result.get("memo"), Mapping):
         memo = result["memo"]
-        lines[0] = (
-            "成功 write_memo："
-            f"已记录备忘 {memo.get('count')} 条，仅下回合出现在提示词中，之后自动消失"
-        )
-        dropped = memo.get("dropped_oldest")
-        if isinstance(dropped, int) and dropped:
-            lines.append(f"已丢弃最早 {dropped} 条备忘")
+        if "blocks" in memo:
+            lines[0] = f"成功 write_memo：已提交批量操作，当前 {len(memo['blocks'])} 块。"
+            lines.append("有效块将在后续回合自动展示，未修改的块无需重写。")
+        else:
+            action = "已覆盖备忘" if memo["content"] else "已清空备忘"
+            lines[0] = f"成功 write_memo：{action}，最后修改回合 T{memo['updated_turn']}。"
+        if "used_chars" in memo:
+            lines.append(f"已用 {memo['used_chars']}/{memo['max_chars']} 字符。")
     else:
         event = result.get("event")
         if isinstance(event, Mapping):
@@ -935,6 +1071,32 @@ def _format_tool_result_for_model(name: str, result: Mapping[str, Any]) -> str:
     return "\n".join(_append_budget_lines(lines, result))
 
 
+def _append_hunts_preview_lines(lines, result, refs) -> None:
+    battles = result["battles"]
+    lines[0] = f"成功 preview_hunts：只读模拟 T{result['turn']} 的{len(battles)}个对位，真实状态未改变，方案未执行。"
+    lines.append(f"总收益：{_reward_inline(result['reward'])}")
+    for battle in battles:
+        before = battle["adventurer_resources"]["before"]
+        after = battle["adventurer_resources"]["after"]
+        lines.append(
+            f"- {display_ref(refs, 'adventurer', battle['adventurer_id'])} {battle['adventurer_name']} vs "
+            f"{display_ref(refs, 'monster', battle['monster_id'])} {battle['monster_name']}："
+            f"{_combat_outcome_zh(battle['outcome'])}，HP {before['current_hp']}→{after['current_hp']}，"
+            f"MP {before['current_mp']}→{after['current_mp']}，敌剩HP {battle['monster_resources']['after']['current_hp']}，"
+            f"{battle['actions_taken']}次行动，耗时{battle['time_elapsed']}，"
+            f"{_combat_reason_zh(battle['reason'])}，奖励{_reward_inline(battle['reward'])}"
+        )
+        if "battle_id" in battle:
+            lines.append(f"  battle_id={battle['battle_id']}")
+    lines.append("回合末恢复后（包括休整成员）：")
+    for hero in result["party_after_recovery"]:
+        resources = hero["resources"]
+        lines.append(f"- {display_ref(refs, 'adventurer', hero['adventurer_id'])} {hero['name']}："
+                     f"HP {resources['current_hp']}，MP {resources['current_mp']}")
+    if any("battle_id" in battle for battle in battles):
+        lines.append("可按 battle_id 调用 get_battle_log。记录基于本次预览时的状态，不随后续调整更新。")
+
+
 def _append_battle_preview_lines(
     lines: list[str],
     preview: Mapping[str, Any],
@@ -980,28 +1142,40 @@ def _append_battle_preview_lines(
         f"动作数 {preview.get('actions_taken')}; 耗时 {preview.get('time_elapsed')}"
     )
     lines.append(f"胜利奖励: {reward_text}")
+    if "battle_id" in preview:
+        lines.append(
+            f"预览记录已保存，battle_id={preview['battle_id']}。可按此编号调用 get_battle_log。"
+            "记录基于本次预览时的状态，不随后续调整更新。"
+        )
 
 
 def _append_team_power_preview_lines(
     lines: list[str],
     result: Mapping[str, Any],
-    refs: Mapping[str, Mapping[str, int]],
 ) -> None:
-    rank_score = result.get("rank_score", 0)
-    lines[0] = f"成功 preview_team_power：队伍终局战力评分 rank_score = {rank_score}"
-    per_adventurer = result.get("per_adventurer")
-    if isinstance(per_adventurer, list):
-        lines.append("冒险者贡献分解:")
-        for entry in per_adventurer:
-            if not isinstance(entry, Mapping):
-                continue
-            adv_id = entry.get("adventurer_id", "")
-            ref = display_ref(refs, "adventurer", adv_id)
-            score = entry.get("rank_score", 0)
-            share = entry.get("rank_score_share", 0)
-            lines.append(
-                f"  - {ref}: rank_score {score}, 贡献占比 {round(share * 100, 1)}%"
-            )
+    lines[0] = "成功 preview_team_power：仅完成试算，真实状态未改变，方案未执行。"
+    if "current_rank_score" in result:
+        lines.extend([
+            f"当前真实战力：{result['current_rank_score']:.2f}",
+            f"假设执行后的战力：{result['projected_rank_score']:.2f}",
+            f"方案战力变化（相对调用前）：{result['rank_score_delta']:+.2f}",
+        ])
+    else:
+        lines.append("终局前仅校验方案与资源、属性变化，不计算战力。")
+    _append_changes_lines(lines, result["changes"], _result_refs(result))
+    if "plan_id" in result:
+        lines.append(f"方案凭据 plan_id={result['plan_id']}，可用 execute_plan 提交，提交不扣预算。")
+        lines.append(
+            f"执行需满足剩余预算≥{result['required_calls']}，试算后剩余{result['remaining_calls']}，"
+            + ("当前可执行。" if result["can_execute"] else "当前不可执行，请缩短方案后重新试算或结束回合。")
+        )
+        lines.append("查询会减少预算，改变游戏状态或跨回合会使凭据失效。")
+        if "plan_entities" in result:
+            lines.append("以下编号仅用于带本 plan_id 的 preview_hunts，不可用于真实操作：")
+            for category, label in (("adventurers", "角色"), ("monsters", "怪物")):
+                lines.append(label + "：" + "、".join(f"{item['id']} {item['name']}" for item in result["plan_entities"][category]))
+    else:
+        lines.append("空方案不签发执行凭据。")
 
 
 def _append_observation_lines(lines: list[str], observation: Mapping[str, Any]) -> None:
@@ -1020,6 +1194,8 @@ def _append_observation_lines(lines: list[str], observation: Mapping[str, Any]) 
     lines.append("冒险者:")
     for adventurer in _sequence(observation.get("adventurers")):
         if isinstance(adventurer, Mapping):
+            class_id = adventurer.get("template_id")
+            class_text = f"（class_id={class_id}）" if class_id else ""
             resources = adventurer.get("resources", {})
             stats = adventurer.get("effective_stats", {})
             if not isinstance(resources, Mapping):
@@ -1033,7 +1209,7 @@ def _append_observation_lines(lines: list[str], observation: Mapping[str, Any]) 
             lines.append(
                 "- "
                 f"{display_ref(refs, 'adventurer', adventurer.get('adventurer_id'))} "
-                f"{adventurer.get('name')} "
+                f"{adventurer.get('name')}{class_text} "
                 f"Lv{adventurer.get('level')} "
                 f"EXP {exp_text} "
                 f"每级属性成长 {growth_text} "
@@ -1043,6 +1219,7 @@ def _append_observation_lines(lines: list[str], observation: Mapping[str, Any]) 
                 f"装备 {equipment_text}"
             )
             _append_skill_lines(lines, adventurer.get("skills"), indent="  ")
+            lines.extend(f"  {line}" for line in tactics_summary_lines(adventurer.get("tactics")))
             lines.append(f"  升级可学会技能 {_level_skill_unlocks_inline(adventurer.get('level_skill_unlocks'))}")
 
     monsters = [
@@ -1083,7 +1260,7 @@ def _append_observation_lines(lines: list[str], observation: Mapping[str, Any]) 
                 f"{display_ref(refs, 'recipe', recipe.get('recipe_id'))} "
                 f"{recipe.get('name')} -> {recipe.get('output_name')} "
                 f"槽位 {recipe.get('output_slot')} "
-                f"属性 {_mapping_inline(recipe.get('output_stats'))} "
+                f"属性 {_nonzero_mapping_inline(recipe.get('output_stats'))} "
                 f"成本 金币 {recipe.get('gold_cost')} 材料 {_mapping_inline(recipe.get('material_costs'))} "
                 f"{availability}{missing_text}"
             )
@@ -1111,7 +1288,7 @@ def _append_observation_lines(lines: list[str], observation: Mapping[str, Any]) 
                 "- "
                 f"{display_ref(refs, 'equipment', item.get('instance_id'))} "
                 f"{item.get('name')} 槽位 {item.get('slot')} "
-                f"属性 {_mapping_inline(item.get('stats'))} "
+                f"属性 {_nonzero_mapping_inline(item.get('stats'))} "
                 f"装备者 {equipped}"
                 f"{class_text}"
             )
@@ -1122,22 +1299,18 @@ def _append_observation_lines(lines: list[str], observation: Mapping[str, Any]) 
         for upgrade in _sequence(observation.get("global_upgrades"))
         if isinstance(upgrade, Mapping)
     ]
-    if upgrades:
+    if upgrades and "branch" in upgrades[0]:
+        _append_upgrade_lines(lines, upgrades, refs)
+    elif upgrades:
         lines.append("全局升级:")
         for upgrade in upgrades:
-            state = (
-                "已解锁"
-                if upgrade.get("unlocked")
-                else "可购买"
-                if upgrade.get("can_purchase")
-                else "不可购买"
-            )
+            state = "已解锁" if upgrade.get("unlocked") else "可购买" if upgrade.get("can_purchase") else "不可购买"
             lines.append(
                 "- "
                 f"{display_ref(refs, 'upgrade', upgrade.get('upgrade_id'))} "
                 f"{upgrade.get('name')} "
                 f"金币 {upgrade.get('gold_cost')} "
-                f"属性 {_mapping_inline(upgrade.get('stats'))} "
+                f"属性 {_nonzero_mapping_inline(upgrade.get('stats'))} "
                 f"{state}"
             )
             _append_skill_lines(lines, upgrade.get("skills"), indent="  ")
@@ -1181,7 +1354,10 @@ def _append_crafting_result_lines(
         f"金币 {result.get('gold')}; "
         f"材料 {_mapping_inline(result.get('materials'))}"
     )
-    _append_recipe_lines(lines, result.get("crafting_recipes"), refs)
+    if result.get("detail", "full") == "summary":
+        lines.extend(recipe_summary_lines(result, refs))
+    else:
+        _append_recipe_lines(lines, result.get("crafting_recipes"), refs)
 
 
 def _append_inventory_result_lines(
@@ -1197,8 +1373,17 @@ def _append_upgrades_result_lines(
     result: Mapping[str, Any],
     refs: Mapping[str, Mapping[str, int]],
 ) -> None:
-    lines.append(f"升级资源: 金币 {result.get('gold')}")
-    _append_upgrade_lines(lines, result.get("global_upgrades"), refs)
+    if "materials" in result:
+        lines.append(
+            f"升级资源: 金币 {result.get('gold')} 经验池 {result.get('experience_pool')} "
+            f"材料 {_mapping_inline(result.get('materials'))}"
+        )
+    else:
+        lines.append(f"升级资源: 金币 {result.get('gold')}")
+    if result.get("detail", "full") == "summary":
+        lines.extend(upgrade_summary_lines(result, refs))
+    else:
+        _append_upgrade_lines(lines, result.get("global_upgrades"), refs)
 
 
 def _append_recruitment_result_lines(
@@ -1230,6 +1415,8 @@ def _append_adventurer_lines(
         return
     lines.append("冒险者:")
     for adventurer in values:
+        class_id = adventurer.get("template_id")
+        class_text = f"（class_id={class_id}）" if class_id else ""
         resources = adventurer.get("resources", {})
         stats = adventurer.get("effective_stats", {})
         if not isinstance(resources, Mapping):
@@ -1244,7 +1431,7 @@ def _append_adventurer_lines(
         lines.append(
             "- "
             f"{display_ref(refs, 'adventurer', adventurer.get('adventurer_id'))} "
-            f"{adventurer.get('name')} "
+            f"{adventurer.get('name')}{class_text} "
             f"Lv{adventurer.get('level')} "
             f"EXP {exp_text} "
             f"每级属性成长 {growth_text} "
@@ -1255,6 +1442,7 @@ def _append_adventurer_lines(
             f"装备 {equipment_text}"
         )
         _append_skill_lines(lines, adventurer.get("skills"), indent="  ")
+        lines.extend(f"  {line}" for line in tactics_summary_lines(adventurer.get("tactics")))
         lines.append(f"  升级可学会技能 {_level_skill_unlocks_inline(adventurer.get('level_skill_unlocks'))}")
 
 
@@ -1272,18 +1460,21 @@ def _append_recruit_candidate_lines(
         lines.append("招募候选: 无")
         return
     lines.append("招募候选:")
+    if all("effective_stats" in candidate for candidate in values):
+        lines.append("属性为入队时的Lv1面板，已计入公会直接加成。")
     for candidate in values:
+        class_id = candidate.get("template_id")
+        class_text = f"（class_id={class_id}）" if class_id else ""
         availability = "可招募" if candidate.get("can_recruit") else "不可招募"
         missing = candidate.get("missing")
         missing_text = _missing_suffix_zh(missing, refs)
-        stats = candidate.get("base_stats")
+        stats = candidate.get("effective_stats", candidate.get("base_stats"))
         if not isinstance(stats, Mapping):
             stats = {}
         lines.append(
             "- "
             f"{display_ref(refs, 'recruit', candidate.get('candidate_id'))} "
-            f"{candidate.get('name')} "
-            f"模板 {candidate.get('template_id')} "
+            f"{candidate.get('name')}{class_text} "
             f"费用 {candidate.get('recruit_gold')} "
             f"HP {stats.get('hp')} MP {stats.get('mp')} "
             f"攻击 {stats.get('attack')} 防御 {stats.get('defense')} "
@@ -1355,9 +1546,11 @@ def _append_recipe_lines(
             f"成本 金币 {recipe.get('gold_cost')} 材料 {_mapping_inline(recipe.get('material_costs'))} "
             f"{availability}{missing_text}"
         )
-        allowed_class_names = recipe.get("output_allowed_class_names")
-        if allowed_class_names:
-            lines.append(f"  职业限制 {', '.join(allowed_class_names)}")
+        restriction = class_restriction_text(
+            recipe.get("output_allowed_classes", ()), recipe.get("output_allowed_class_names", ()),
+        )
+        if restriction:
+            lines.append(f"  职业限制 {restriction}")
         _append_skill_lines(lines, recipe.get("output_skills"), label="产物技能", indent="  ")
 
 
@@ -1382,17 +1575,19 @@ def _append_inventory_lines(
             "- "
             f"{display_ref(refs, 'equipment', item.get('instance_id'))} "
             f"{item.get('name')} 槽位 {item.get('slot')} "
-            f"属性 {_mapping_inline(item.get('stats'))} "
+            f"属性 {_nonzero_mapping_inline(item.get('stats'))} "
             f"空闲"
         )
-        allowed_names = item.get("allowed_class_names")
-        if allowed_names:
-            lines.append(f"  职业限制 {', '.join(allowed_names)}")
+        restriction = class_restriction_text(item.get("allowed_classes", ()), item.get("allowed_class_names", ()))
+        if restriction:
+            lines.append(f"  职业限制 {restriction}")
         _append_skill_lines(lines, item.get("skills"), indent="  ")
     for item in equipped_items:
         equipped = display_ref(refs, "adventurer", item.get("equipped_by"))
+        restriction = class_restriction_text(item.get("allowed_classes", ()), item.get("allowed_class_names", ()))
         lines.append(
             f"- {item.get('name')}({display_ref(refs, 'equipment', item.get('instance_id'))}, {item.get('slot')}) [装备者 {equipped}]"
+            + (f" 职业限制 {restriction}" if restriction else "")
         )
 
 
@@ -1405,6 +1600,13 @@ def _format_missing_zh(
         if key == "gold":
             if isinstance(value, (int, float)) and value:
                 parts.append(f"金币 {value}")
+        elif key == "experience":
+            parts.append(f"经验池 {value}")
+        elif key == "materials":
+            parts.append(f"材料 {_mapping_inline(value)}")
+        elif key == "exclusive_upgrade_ids":
+            conflicts = [display_ref(refs, "upgrade", uid) for uid in _sequence(value)]
+            parts.append(f"已选互斥天赋 {', '.join(conflicts)}")
         elif key == "already_unlocked":
             parts.append("已解锁")
         elif key == "required_upgrade_ids":
@@ -1455,34 +1657,66 @@ def _append_upgrade_lines(
         lines.append("全局升级: 无")
         return
     lines.append("全局升级:")
+    branch_names = {"common": "公共", "economy": "经营", "martial": "武备", "survival": "生存", "arcane": "奥术"}
     for upgrade in values:
-        if upgrade.get("unlocked"):
-            lines.append(
-                "- "
-                f"{display_ref(refs, 'upgrade', upgrade.get('upgrade_id'))} "
-                f"{upgrade.get('name')} 已完成"
-            )
-            continue
-        state = (
-            "可购买"
-            if upgrade.get("can_purchase")
-            else "不可购买"
-        )
+        state = "已完成" if upgrade.get("unlocked") else "可购买" if upgrade.get("can_purchase") else "不可购买"
         missing = upgrade.get("missing")
         missing_text = ""
-        if isinstance(missing, Mapping) and missing:
+        if not upgrade.get("unlocked") and isinstance(missing, Mapping) and missing:
             missing_str = _format_missing_zh(missing, refs)
             if missing_str:
                 missing_text = f"；缺少 {missing_str}"
+        party_bonus = upgrade.get("party_size_bonus", 0)
+        party_bonus_text = f"队伍上限+{party_bonus} " if party_bonus else ""
+        if "branch" not in upgrade:
+            prefix = f"- {display_ref(refs, 'upgrade', upgrade.get('upgrade_id'))} {upgrade.get('name')} "
+            if upgrade.get("unlocked"):
+                lines.append(prefix + "已完成")
+            else:
+                lines.append(
+                    prefix + f"金币 {upgrade.get('gold_cost')} "
+                    f"属性 {_nonzero_mapping_inline(upgrade.get('stats'))} "
+                    f"{party_bonus_text}"
+                    f"{state}{missing_text}"
+                )
+                _append_skill_lines(lines, upgrade.get("skills"), indent="  ")
+            continue
         lines.append(
             "- "
             f"{display_ref(refs, 'upgrade', upgrade.get('upgrade_id'))} "
             f"{upgrade.get('name')} "
-            f"金币 {upgrade.get('gold_cost')} "
-            f"属性 {_mapping_inline(upgrade.get('stats'))} "
-            f"队伍上限+{upgrade.get('party_size_bonus', 0)} "
+            f"分支 {branch_names.get(upgrade.get('branch'), upgrade.get('branch', '公共'))} 阶层 {upgrade.get('tier', 1)} "
+            f"金币 {upgrade.get('gold_cost')} 经验 {upgrade.get('experience_cost', 0)} "
+            f"材料 {_mapping_inline(upgrade.get('material_costs'))} "
+            f"属性 {_nonzero_mapping_inline(upgrade.get('stats'))} "
+            f"{party_bonus_text}"
             f"{state}{missing_text}"
         )
+        parents = [display_ref(refs, "upgrade", uid) for uid in _sequence(upgrade.get("required_upgrade_ids"))]
+        excluded = [display_ref(refs, "upgrade", uid) for uid in _sequence(upgrade.get("exclusive_upgrade_ids"))]
+        lines.append(f"  前置要求: {', '.join(parents) or '无'}。互斥: {', '.join(excluded) or '无'}")
+        has_economy_lines = any(
+            upgrade.get(field)
+            for field in (
+                "craft_gold_discount_percent",
+                "hunt_experience_bonus_percent",
+                "hunt_gold_bonus_percent",
+                "elite_boss_gold_bonus_percent",
+                "monster_refresh_discount_percent",
+            )
+        )
+        if upgrade.get("description") and not upgrade.get("skills") and not has_economy_lines:
+            lines.append(f"  {upgrade['description']}")
+        if upgrade.get("craft_gold_discount_percent"):
+            lines.append(f"  后续制作金币费用降低 {upgrade['craft_gold_discount_percent']}%（向上取整，材料不变）")
+        if upgrade.get("hunt_experience_bonus_percent"):
+            lines.append(f"  后续胜利讨伐经验增加 {upgrade['hunt_experience_bonus_percent']}%（逐场向下取整）")
+        if upgrade.get("hunt_gold_bonus_percent"):
+            lines.append(f"  后续胜利讨伐金币增加 {upgrade['hunt_gold_bonus_percent']}%")
+        if upgrade.get("elite_boss_gold_bonus_percent"):
+            lines.append(f"  精英、首领胜利金币额外增加 {upgrade['elite_boss_gold_bonus_percent']}%")
+        if upgrade.get("monster_refresh_discount_percent"):
+            lines.append(f"  刷新基础价降低 {upgrade['monster_refresh_discount_percent']}%（合并折扣后向上取整，再按次数翻倍）")
         _append_skill_lines(lines, upgrade.get("skills"), indent="  ")
 
 
@@ -1590,6 +1824,7 @@ def _append_battles_lines(
             f"{_battle_participant_text(battle, 'adventurer', refs)} vs "
             f"{_battle_participant_text(battle, 'monster', refs)}: {outcome}; "
             f"奖励 {reward_text}"
+            + (f"，battle_id={battle['battle_id']}" if "battle_id" in battle else "")
         )
     return True
 
@@ -1632,7 +1867,7 @@ def _append_budget_lines(lines: list[str], result: Mapping[str, Any]) -> list[st
         bp_used = budget.get("battle_preview_used")
         bp_limit = budget.get("battle_preview_limit")
         bp_text = (
-            f"；preview_battle {bp_used}/{bp_limit}"
+            f"；preview_hunts {bp_used}/{bp_limit}"
             if isinstance(bp_used, int) and isinstance(bp_limit, int)
             else ""
         )
@@ -1731,6 +1966,13 @@ def _mapping_inline(value: Any) -> str:
     if not isinstance(value, Mapping) or not value:
         return "{}"
     return "{" + ", ".join(f"{_mapping_key(key)}:{item}" for key, item in value.items()) + "}"
+
+
+def _nonzero_mapping_inline(value: Any) -> str:
+    if not isinstance(value, Mapping) or not value:
+        return "{}"
+    items = [f"{_mapping_key(key)}:{item}" for key, item in value.items() if item]
+    return "{" + ", ".join(items) + "}" if items else "{}"
 
 
 def _stat_modifier_inline(value: Any) -> str:
@@ -1867,8 +2109,8 @@ def _retry_message_empty_response_urgent() -> dict[str, str]:
     return {
         "role": "user",
         "content": (
-            "你已经连续多次没有调用任何工具了。必须立刻调用工具（如 get_party、get_monsters 等查询工具），"
-            "然后调用 end_turn 提交讨伐列表结束本回合。否则本回合将失败。"
+            "你已经连续多次没有调用任何工具了。必须立刻调用工具（如查询工具、准备工具，或直接调用 end_turn 提交讨伐列表结束本回合），"
+            "否则本回合将直接判定失败。"
         ),
     }
 
@@ -1893,7 +2135,7 @@ def _retry_message_end_turn_failed(result: Mapping[str, Any]) -> dict[str, str]:
 def _retry_message_budget_exhausted() -> dict[str, str]:
     return {
         "role": "user",
-        "content": "你的非 end_turn 工具调用预算已经耗尽。现在只能调用 end_turn。",
+        "content": "你的收费工具调用预算已经耗尽，未执行方案也不满足余额门槛。现在请调用 end_turn。",
     }
 
 
@@ -2095,11 +2337,26 @@ def _agent_metadata(agent: LlmTurnAgent) -> dict[str, Any]:
     return metadata
 
 
+def _cached_monster_power(definition: GameDefinition) -> _MonsterPowerEvaluator:
+    """缓存单局固定定义下的怪物强度，局间不共享。"""
+
+    @cache
+    def evaluate(stats: CombatStats, skills: tuple[Skill, ...]) -> float:
+        return monster_combat_power(definition, stats, skills)
+
+    return evaluate
+
+
 def _compute_run_stats(
     run: LlmGameRun,
     definition: GameDefinition | None = None,
+    *,
+    power_evaluator: _MonsterPowerEvaluator | None = None,
 ) -> dict[str, Any]:
-    """从 LlmGameRun 轨迹中聚合全面的运行统计数据。"""
+    """聚合运行统计。检查点复用同一局的怪物强度缓存。"""
+
+    if definition is not None and power_evaluator is None:
+        power_evaluator = _cached_monster_power(definition)
 
     # Timing accumulators
     total_duration_ms: float = 0.0
@@ -2213,22 +2470,19 @@ def _compute_run_stats(
                 successful_tool_calls += 1
                 call_detail["successful"] += 1
 
-                # Game action counts by tool name
-                if call.name == "craft_equipment":
-                    total_equipment_crafted += 1
-                elif call.name == "purchase_upgrade":
-                    total_upgrades_purchased += 1
-                elif call.name == "allocate_experience":
-                    total_experience_allocated += 1
-                elif call.name == "recruit_adventurer":
-                    total_recruits += 1
-                elif call.name == "dismiss_adventurer":
-                    total_dismissals += 1
-                elif call.name == "equip_item":
-                    total_equips += 1
-                elif call.name == "unequip_item":
-                    total_unequips += 1
-                elif call.name == "end_turn":
+                action_types = [PREPARATION_TOOLS.get(call.name)]
+                if call.name == "execute_plan":
+                    action_types = [] if call.result.get("already_executed") else [
+                        event["action"]["type"] for event in call.result["events"]
+                    ]
+                total_equipment_crafted += action_types.count("craft")
+                total_upgrades_purchased += action_types.count("purchase_upgrade")
+                total_experience_allocated += action_types.count("allocate_experience")
+                total_recruits += action_types.count("recruit")
+                total_dismissals += action_types.count("dismiss")
+                total_equips += action_types.count("equip")
+                total_unequips += action_types.count("unequip")
+                if call.name == "end_turn":
                     stats = _battle_stats_from_tool_result(call.result)
                     if stats is None:
                         stats = _battle_stats_from_tool_content(tool_content)
@@ -2257,6 +2511,7 @@ def _compute_run_stats(
                         turn.observation_before,
                         turn.turn,
                         definition=definition,
+                        power_evaluator=power_evaluator,
                     )
                     if enemy is None:
                         enemy = _strongest_defeated_enemy_from_tool_content(
@@ -2264,6 +2519,7 @@ def _compute_run_stats(
                             turn.observation_before,
                             turn.turn,
                             definition=definition,
+                            power_evaluator=power_evaluator,
                         )
                     strongest_defeated_enemy = _stronger_enemy(
                         strongest_defeated_enemy,
@@ -2431,6 +2687,7 @@ def _strongest_defeated_enemy_from_tool_result(
     turn_number: int,
     *,
     definition: GameDefinition | None = None,
+    power_evaluator: _MonsterPowerEvaluator | None = None,
 ) -> dict[str, Any] | None:
     turn_result = result.get("turn_result")
     if not isinstance(turn_result, Mapping):
@@ -2450,6 +2707,7 @@ def _strongest_defeated_enemy_from_tool_result(
             observation_before,
             turn_number,
             definition=definition,
+            power_evaluator=power_evaluator,
         )
         best = _stronger_enemy(best, candidate)
     return best
@@ -2461,6 +2719,7 @@ def _strongest_defeated_enemy_from_tool_content(
     turn_number: int,
     *,
     definition: GameDefinition | None = None,
+    power_evaluator: _MonsterPowerEvaluator | None = None,
 ) -> dict[str, Any] | None:
     if not content:
         return None
@@ -2505,6 +2764,7 @@ def _strongest_defeated_enemy_from_tool_content(
             observation_before,
             turn_number,
             definition=definition,
+            power_evaluator=power_evaluator,
         )
         best = _stronger_enemy(best, candidate)
     return best
@@ -2633,6 +2893,7 @@ def _defeated_enemy_from_battle(
     turn_number: int,
     *,
     definition: GameDefinition | None = None,
+    power_evaluator: _MonsterPowerEvaluator | None = None,
 ) -> dict[str, Any] | None:
     monster = _monster_from_observation(battle, observation_before)
     stats_source = None
@@ -2675,7 +2936,11 @@ def _defeated_enemy_from_battle(
         monster_skills = _skills_from_observation(monster)
         if combat_stats is not None and monster_skills is not None:
             try:
-                power = monster_combat_power(definition, combat_stats, monster_skills)
+                power = (
+                    monster_combat_power(definition, combat_stats, monster_skills)
+                    if power_evaluator is None
+                    else power_evaluator(combat_stats, monster_skills)
+                )
             except Exception:
                 pass  # fallback to static formula
 
@@ -3125,6 +3390,10 @@ _STATE_MUTATING_TOOL_NAMES = {
     "dismiss_adventurer",
     "equip_item",
     "unequip_item",
+    "configure_tactics",
+    "refresh_monsters",
+    "exchange_materials",
+    "execute_plan",
     "end_turn",
 }
 
@@ -3206,12 +3475,7 @@ def rebuild_replay_observations(
                 continue
             if not _replay_tool_step_succeeded(step):
                 continue
-            arguments = _replay_tool_arguments(step)
-            result = harness.call_tool(str(name), arguments)
-            if result.get("ok") is not True:
-                raise ValueError(
-                    f"重建失败: {name} 参数 {arguments}: {result.get('error')}"
-                )
+            _replay_confirmed_tool_result(harness, step)
             # Capture observation after this mutation
             obs_after = tools.get_observation(session_id)["observation"]
             step_copy["observation_after"] = dict(obs_after)

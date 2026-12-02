@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import json
 import os
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
+from guild_manager_bench.bench.llm.model_http import RequestFailure, json_transport, post, retry_model_request
 from guild_manager_bench.bench.llm.openai_compat import (
     EventSink,
     StreamTransport,
@@ -18,10 +17,19 @@ from guild_manager_bench.bench.llm.openai_compat import (
     load_dotenv_values,
 )
 from guild_manager_bench.bench.llm.runner import LlmAgentResponse, LlmToolCall
+from guild_manager_bench.bench.llm.session import (
+    new_session_id,
+    resolve_session_id,
+    session_headers,
+)
 
 
 class AnthropicMessagesError(RuntimeError):
     """Anthropic Messages API 调用失败。"""
+
+
+# thinking 与 tool_use 共用同一份输出预算，默认值过小会让高思考强度直接截断工具调用。
+DEFAULT_MAX_TOKENS = 65536
 
 
 def _optional_bool_config(
@@ -52,14 +60,21 @@ class AnthropicMessagesConfig:
     api_key: str | None = None
     base_url: str = "https://api.anthropic.com"
     api_version: str = "2023-06-01"
-    timeout: float = 180.0
-    max_tokens: int = 4096
+    timeout: float = 600.0
+    max_tokens: int = DEFAULT_MAX_TOKENS
     temperature: float | None = None
     top_p: float | None = None
     tool_choice: str | Mapping[str, Any] | None = "auto"
     thinking: bool | None = None
     effort: str | None = None
     extra_body: Mapping[str, Any] = field(default_factory=dict)
+    # 网关路由用会话标识（x-opencode-session）；未指定时自动生成，实例内保持稳定。
+    session_id: str = field(default_factory=new_session_id)
+    session_id_explicit: bool = False
+
+    def __post_init__(self) -> None:
+        if self.effort is not None and self.effort not in {"low", "medium", "high", "max"}:
+            raise AnthropicMessagesError("anthropic reasoning_effort must be low, medium, high, or max")
 
     @classmethod
     def from_env(
@@ -69,6 +84,7 @@ class AnthropicMessagesConfig:
         api_key: str | None = None,
         base_url: str | None = None,
         api_version: str | None = None,
+        session_id: str | None = None,
         env_file: str | os.PathLike[str] | None = ".env",
         timeout: float | None = None,
         max_tokens: int | None = None,
@@ -99,7 +115,7 @@ class AnthropicMessagesConfig:
         if resolved_timeout is not None:
             resolved_timeout = float(resolved_timeout)
         else:
-            resolved_timeout = 180.0
+            resolved_timeout = 600.0
         resolved_max_tokens = _first_config_value(
             max_tokens,
             dotenv_values,
@@ -108,7 +124,12 @@ class AnthropicMessagesConfig:
         if resolved_max_tokens is not None:
             resolved_max_tokens = int(resolved_max_tokens)
         else:
-            resolved_max_tokens = 4096
+            resolved_max_tokens = DEFAULT_MAX_TOKENS
+        resolved_session = resolve_session_id(
+            session_id,
+            dotenv_values,
+            "ANTHROPIC_SESSION_ID",
+        )
         return cls(
             model=resolved_model,
             api_key=_first_config_value(
@@ -145,6 +166,8 @@ class AnthropicMessagesConfig:
                 "ANTHROPIC_REASONING_EFFORT",
             ),
             extra_body={} if extra_body is None else dict(extra_body),
+            session_id=resolved_session.value,
+            session_id_explicit=resolved_session.explicit,
         )
 
 
@@ -159,8 +182,17 @@ class AnthropicMessagesAgent:
         stream_transport: StreamTransport | None = None,
     ) -> None:
         self.config = config
-        self._transport = transport or _urllib_transport
+        self._session_id = config.session_id
+        self._transport = transport or json_transport
         self._stream_transport = stream_transport or _urllib_stream_transport
+
+    def bind_session(self, session_id: str) -> None:
+        """绑定游戏会话 id，使同一局（含 --resume 续跑）复用同一路由会话。"""
+
+        value = session_id.strip() if isinstance(session_id, str) else ""
+        if not value:
+            raise AnthropicMessagesError("session_id must be a non-empty string")
+        self._session_id = value
 
     @classmethod
     def from_env(
@@ -170,6 +202,7 @@ class AnthropicMessagesAgent:
         api_key: str | None = None,
         base_url: str | None = None,
         api_version: str | None = None,
+        session_id: str | None = None,
         env_file: str | os.PathLike[str] | None = ".env",
         timeout: float | None = None,
         max_tokens: int | None = None,
@@ -188,6 +221,7 @@ class AnthropicMessagesAgent:
                 api_key=api_key,
                 base_url=base_url,
                 api_version=api_version,
+                session_id=session_id,
                 env_file=env_file,
                 timeout=timeout,
                 max_tokens=max_tokens,
@@ -200,11 +234,13 @@ class AnthropicMessagesAgent:
             )
         )
 
+    @retry_model_request(AnthropicMessagesError)
     def respond(
         self,
         *,
         messages: Sequence[Mapping[str, Any]],
         tools: Sequence[Mapping[str, Any]],
+        event_sink: EventSink | None = None,
     ) -> LlmAgentResponse:
         """调用 Messages 接口并解析 tool_use blocks。"""
 
@@ -217,6 +253,7 @@ class AnthropicMessagesAgent:
         )
         return _parse_messages_response(response)
 
+    @retry_model_request(AnthropicMessagesError)
     def respond_stream(
         self,
         *,
@@ -246,6 +283,8 @@ class AnthropicMessagesAgent:
             chunk_count += 1
             event_type = event.get("type")
 
+            if event_type == "error":
+                raise RequestFailure.from_provider(event.get("error") or event)
             if event_type == "message_start":
                 msg = event.get("message", {})
                 msg_usage = msg.get("usage")
@@ -405,8 +444,9 @@ class AnthropicMessagesAgent:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "User-Agent": "guild-manager-bench/0.1",
+            "User-Agent": "guild-manager-bench/1.0",
             "anthropic-version": self.config.api_version,
+            **session_headers(self._session_id),
         }
         if self.config.api_key:
             headers["x-api-key"] = self.config.api_key
@@ -558,6 +598,8 @@ def _to_anthropic_messages(
 def _parse_messages_response(response: Mapping[str, Any]) -> LlmAgentResponse:
     """解析 Anthropic Messages 非流式响应。"""
 
+    if response.get("error") is not None:
+        raise RequestFailure.from_provider(response["error"])
     content = response.get("content")
     if not isinstance(content, list):
         raise AnthropicMessagesError("response content must be an array")
@@ -615,69 +657,25 @@ def _parse_messages_response(response: Mapping[str, Any]) -> LlmAgentResponse:
 # ---------------------------------------------------------------------------
 
 
-def _urllib_transport(
-    url: str,
-    headers: Mapping[str, str],
-    body: Mapping[str, Any],
-    timeout: float,
-) -> Mapping[str, Any]:
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode("utf-8"),
-        headers=dict(headers),
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            payload = response.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise AnthropicMessagesError(f"HTTP {exc.code}: {detail}") from exc
-    except urllib.error.URLError as exc:
-        raise AnthropicMessagesError(str(exc)) from exc
-
-    try:
-        data = json.loads(payload)
-    except json.JSONDecodeError as exc:
-        raise AnthropicMessagesError("response was not valid JSON") from exc
-    if not isinstance(data, Mapping):
-        raise AnthropicMessagesError("response JSON must be an object")
-    return data
-
-
 def _urllib_stream_transport(
     url: str,
     headers: Mapping[str, str],
     body: Mapping[str, Any],
     timeout: float,
 ) -> Iterable[Mapping[str, Any]]:
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode("utf-8"),
-        headers=dict(headers),
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            for raw_line in response:
-                line = raw_line.decode("utf-8", errors="replace").strip()
-                if not line or line.startswith(":") or line.startswith("event:"):
-                    continue
-                if not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                try:
-                    payload = json.loads(data)
-                except json.JSONDecodeError as exc:
-                    raise AnthropicMessagesError(
-                        "stream chunk was not valid JSON"
-                    ) from exc
-                if isinstance(payload, Mapping):
-                    yield payload
-                    if payload.get("type") == "message_stop":
-                        break
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise AnthropicMessagesError(f"HTTP {exc.code}: {detail}") from exc
-    except urllib.error.URLError as exc:
-        raise AnthropicMessagesError(str(exc)) from exc
+    with post(url, headers, body, timeout) as response:
+        for raw_line in response:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line.startswith("data:"):
+                continue
+            try:
+                payload = json.loads(line[5:].strip())
+            except json.JSONDecodeError as exc:
+                if not raw_line.endswith(b"\n"):
+                    raise RequestFailure("stream ended within a JSON event", "响应中途断开") from exc
+                raise AnthropicMessagesError("stream chunk was not valid JSON") from exc
+            if isinstance(payload, Mapping):
+                yield payload
+                if payload.get("type") == "message_stop":
+                    return
+    raise RequestFailure("stream ended without message_stop", "响应中途断开")

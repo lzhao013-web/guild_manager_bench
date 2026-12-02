@@ -4,10 +4,10 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
+from guild_manager_bench.bench.llm.model_http import RequestFailure, json_transport, retry_model_request
 from guild_manager_bench.bench.llm.openai_compat import (
     EnvFile,
     EventSink,
-    OpenAICompatibleError,
     StreamTransport,
     Transport,
     _emit,
@@ -15,10 +15,14 @@ from guild_manager_bench.bench.llm.openai_compat import (
     _optional_str,
     _parse_arguments,
     _urllib_stream_transport,
-    _urllib_transport,
     load_dotenv_values,
 )
 from guild_manager_bench.bench.llm.runner import LlmAgentResponse, LlmToolCall
+from guild_manager_bench.bench.llm.session import (
+    new_session_id,
+    resolve_session_id,
+    session_headers,
+)
 
 
 class OpenAIResponsesError(RuntimeError):
@@ -32,7 +36,7 @@ class OpenAIResponsesConfig:
     model: str
     api_key: str | None = None
     base_url: str = "https://api.openai.com/v1"
-    timeout: float = 180.0
+    timeout: float = 600.0
     temperature: float | None = None
     top_p: float | None = None
     max_output_tokens: int | None = None
@@ -40,6 +44,9 @@ class OpenAIResponsesConfig:
     reasoning_effort: str | None = None
     reasoning_summary: str | None = None
     extra_body: Mapping[str, Any] = field(default_factory=dict)
+    # 网关路由用会话标识（x-opencode-session）；未指定时自动生成，实例内保持稳定。
+    session_id: str = field(default_factory=new_session_id)
+    session_id_explicit: bool = False
 
     @classmethod
     def from_env(
@@ -48,6 +55,7 @@ class OpenAIResponsesConfig:
         model: str | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
+        session_id: str | None = None,
         env_file: EnvFile | None = ".env",
         timeout: float | None = None,
         temperature: float | None = None,
@@ -91,6 +99,12 @@ class OpenAIResponsesConfig:
             "OPENAI_RESPONSES_MAX_OUTPUT_TOKENS",
             "OPENAI_MAX_OUTPUT_TOKENS",
         )
+        resolved_session = resolve_session_id(
+            session_id,
+            dotenv_values,
+            "OPENAI_RESPONSES_SESSION_ID",
+            "OPENAI_SESSION_ID",
+        )
         return cls(
             model=resolved_model,
             api_key=_first_config_value(
@@ -109,7 +123,7 @@ class OpenAIResponsesConfig:
             timeout=(
                 float(resolved_timeout)
                 if resolved_timeout is not None
-                else 180.0
+                else 600.0
             ),
             temperature=temperature,
             top_p=top_p,
@@ -131,6 +145,8 @@ class OpenAIResponsesConfig:
                 "OPENAI_RESPONSES_REASONING_SUMMARY",
             ),
             extra_body={} if extra_body is None else dict(extra_body),
+            session_id=resolved_session.value,
+            session_id_explicit=resolved_session.explicit,
         )
 
 
@@ -145,8 +161,17 @@ class OpenAIResponsesAgent:
         stream_transport: StreamTransport | None = None,
     ) -> None:
         self.config = config
-        self._transport = transport or _responses_urllib_transport
-        self._stream_transport = stream_transport or _responses_urllib_stream_transport
+        self._session_id = config.session_id
+        self._transport = transport or json_transport
+        self._stream_transport = stream_transport or _urllib_stream_transport
+
+    def bind_session(self, session_id: str) -> None:
+        """绑定游戏会话 id，使同一局（含 --resume 续跑）复用同一路由会话。"""
+
+        value = session_id.strip() if isinstance(session_id, str) else ""
+        if not value:
+            raise OpenAIResponsesError("session_id must be a non-empty string")
+        self._session_id = value
 
     @classmethod
     def from_env(
@@ -155,6 +180,7 @@ class OpenAIResponsesAgent:
         model: str | None = None,
         api_key: str | None = None,
         base_url: str | None = None,
+        session_id: str | None = None,
         env_file: EnvFile | None = ".env",
         timeout: float | None = None,
         temperature: float | None = None,
@@ -171,6 +197,7 @@ class OpenAIResponsesAgent:
                 model=model,
                 api_key=api_key,
                 base_url=base_url,
+                session_id=session_id,
                 env_file=env_file,
                 timeout=timeout,
                 temperature=temperature,
@@ -184,11 +211,13 @@ class OpenAIResponsesAgent:
             )
         )
 
+    @retry_model_request(OpenAIResponsesError)
     def respond(
         self,
         *,
         messages: Sequence[Mapping[str, Any]],
         tools: Sequence[Mapping[str, Any]],
+        event_sink: EventSink | None = None,
     ) -> LlmAgentResponse:
         response = self._transport(
             self._responses_url(),
@@ -198,6 +227,7 @@ class OpenAIResponsesAgent:
         )
         return _parse_responses_response(response)
 
+    @retry_model_request(OpenAIResponsesError)
     def respond_stream(
         self,
         *,
@@ -223,12 +253,14 @@ class OpenAIResponsesAgent:
             chunk_count += 1
             event_type = event.get("type")
             if event_type == "error":
-                error = event.get("error")
-                raise OpenAIResponsesError(_error_message(error))
+                raise RequestFailure.from_provider(event.get("error") or event)
             if event_type in {"response.failed", "response.incomplete"}:
                 response = event.get("response")
                 if event_type == "response.failed":
-                    raise OpenAIResponsesError(_response_failure_message(response))
+                    if isinstance(response, Mapping) and response.get("error"):
+                        raise RequestFailure.from_provider(response["error"])
+                    details = response.get("incomplete_details") if isinstance(response, Mapping) else None
+                    raise OpenAIResponsesError(str(details or "Responses API request failed"))
                 if isinstance(response, Mapping):
                     completed_response = response
             elif event_type in {"response.output_text.delta", "response.refusal.delta"}:
@@ -372,6 +404,7 @@ class OpenAIResponsesAgent:
             "Content-Type": "application/json",
             "Accept": "application/json",
             "User-Agent": "guild-manager-bench/1.0",
+            **session_headers(self._session_id),
         }
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
@@ -457,6 +490,8 @@ def _to_responses_tool(schema: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _parse_responses_response(response: Mapping[str, Any]) -> LlmAgentResponse:
+    if response.get("error") is not None:
+        raise RequestFailure.from_provider(response["error"])
     output = response.get("output")
     if output is None:
         output = []
@@ -540,46 +575,3 @@ def _capture_output_item(
     if data.get("type") == "function_call":
         if replace or index not in function_parts:
             function_parts[index] = data
-
-
-def _responses_urllib_transport(
-    url: str,
-    headers: Mapping[str, str],
-    body: Mapping[str, Any],
-    timeout: float,
-) -> Mapping[str, Any]:
-    try:
-        return _urllib_transport(url, headers, body, timeout)
-    except OpenAICompatibleError as exc:
-        raise OpenAIResponsesError(str(exc)) from exc
-
-
-def _responses_urllib_stream_transport(
-    url: str,
-    headers: Mapping[str, str],
-    body: Mapping[str, Any],
-    timeout: float,
-):
-    try:
-        yield from _urllib_stream_transport(url, headers, body, timeout)
-    except OpenAICompatibleError as exc:
-        raise OpenAIResponsesError(str(exc)) from exc
-
-
-def _error_message(error: Any) -> str:
-    if isinstance(error, Mapping):
-        message = error.get("message")
-        if isinstance(message, str) and message:
-            return message
-    return str(error or "Responses API stream error")
-
-
-def _response_failure_message(response: Any) -> str:
-    if isinstance(response, Mapping):
-        error = response.get("error")
-        if error:
-            return _error_message(error)
-        details = response.get("incomplete_details")
-        if details:
-            return str(details)
-    return "Responses API request failed"

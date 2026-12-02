@@ -4,13 +4,21 @@
 
 模型需要在有限回合内招募冒险者、分配经验、打造装备、购买升级并安排战斗，最终根据队伍的终局战斗力获得评分。项目提供人工操作页面、LLM benchmark runner、运行存档、回放和排行榜。
 
+**评分约定：终局平衡和模型比较统一使用正式 `rank_score`。旧 0–100 分 `score` 与成员 `average_score` 已弃用为评价依据，仅保留历史兼容，不用于前端评分展示。** 原型等权的单体分也不能替代 rank，详见 [评分口径](docs/scoring.md)。
+
+开发版 `advanced` 的后期挑战、特殊核心和终极技能规则见 [固定挑战与终极印记](docs/endgame-challenges.md)。T30出现固定挑战，每种职业最多成功通关一个挑战，T35仅用于最终整备。冻结 `full v1` 不受影响。
+
+开发版还支持[手动刷新怪物](docs/monster-refresh.md)：可锁定目标、免费预览下一候选，再支付金币刷新。基础价格配置在preset中，同回合每次实刷翻倍，不影响未来自然刷新。
+
 ## 核心能力
 
 - YAML 驱动的确定性游戏规则和数据 preset
 - 招募、成长、装备、合成、升级与自动战斗系统
-- 适配 OpenAI-compatible Chat Completions、OpenAI Responses API 和 Anthropic Messages API
+- 适配 OpenAI-compatible Chat Completions、OpenAI Responses API、Anthropic Messages API 和 Google Gemini 原生 API
 - 面向 LLM 的强类型工具协议与每回合工具预算
 - 完整调用链存档、运行续跑、回放与终局评分
+- 多 run 工作台：批次参数组合、独立进程并行、排队、观战、检查点续跑
+- API 配置复用、系统凭证库、命令历史导入与模型目录查询
 - FastAPI 接口、WebSocket 和可视化页面
 
 ## 快速开始
@@ -19,6 +27,7 @@
 
 - Python 3.11+
 - [uv](https://docs.astral.sh/uv/)
+- Node.js 22.20+（构建 Web 工作台，纯 CLI 运行不需要）
 
 安装依赖并运行测试：
 
@@ -27,18 +36,23 @@ uv sync --all-groups
 uv run pytest tests -q
 ```
 
-启动可视化服务：
+构建工作台并启动可视化服务：
 
 ```powershell
+npm ci
+npm run build
 uv run guild-manager serve --preset full
 ```
 
 服务启动后可访问：
 
-- 游戏页面：<http://127.0.0.1:8000/>
+- 运行工作台：<http://127.0.0.1:8000/>
+- 人工操作：<http://127.0.0.1:8000/legacy/?mode=manual>
 - API 文档：<http://127.0.0.1:8000/docs>
 - 回放页面：<http://127.0.0.1:8000/replay/>
 - 排行榜：<http://127.0.0.1:8000/leaderboard/>
+
+工作台支持总览、最多四路观战、专注详情、批次与无凭证模板。关页或刷新不停止任务，关闭服务后需手动续跑。使用方法、停止语义和开发命令见 [运行工作台](docs/workbench.md)。常用连接、密钥保存和模型查询见 [API 配置与模型目录](docs/api-profiles.md)。服务仅用于可信本机环境，不应直接暴露到公网。
 
 ## 运行 LLM Benchmark
 
@@ -78,12 +92,68 @@ ANTHROPIC_BASE_URL=https://api.anthropic.com
 # 可选：启用 adaptive thinking，并设置思考强度
 ANTHROPIC_THINKING=true
 ANTHROPIC_EFFORT=high
+# 可选：单次响应输出上限，不设置时为 65536
+ANTHROPIC_MAX_TOKENS=65536
 ```
 
 ```powershell
 uv run guild-manager run --provider anthropic --preset full
-uv run guild-manager run --provider anthropic --thinking --thinking-effort high --preset full
+uv run guild-manager run --provider anthropic --thinking --reasoning-effort high --preset full
+uv run guild-manager run --provider anthropic --thinking --reasoning-effort high --max-tokens 32768 --preset full
 ```
+
+使用 Google Gemini 原生 API（支持工具调用、流式响应及原生思考签名回传，无需 Node 或额外 SDK）：
+
+```dotenv
+GOOGLE_MODEL=gemini-2.5-flash
+GOOGLE_API_KEY=your-api-key
+GOOGLE_BASE_URL=https://generativelanguage.googleapis.com/v1beta
+# 可选：单次响应输出上限和超时秒数
+GOOGLE_MAX_TOKENS=32768
+GOOGLE_TIMEOUT=600
+```
+
+```powershell
+uv run guild-manager run --provider google --preset full
+uv run guild-manager run --provider google --model gemini-2.5-flash --no-stream --preset full
+```
+
+API Key 也可通过 `GEMINI_API_KEY` 或 `GOOGLE_GENERATIVE_AI_API_KEY` 提供。
+配置按显式参数、进程环境变量、`.env` 文件的顺序读取。
+`GOOGLE_BASE_URL` 应包含版本路径（默认 `/v1beta`），不要使用 OpenAI-compatible 的 `/openai` 路径。
+网页调试页也提供 Google Gemini 选项和快速预设。
+Gemini 的输出 Token 统计包含 API 返回的响应 Token 和思考 Token，原生用量保留在响应记录中。
+
+### 统一推理强度
+
+所有 provider 使用 `--reasoning-effort`，网页也使用同一个 `reasoning_effort` 字段。
+不设置时沿用 provider 对应的环境配置，均未设置则不下发强度。
+
+| Provider | 可选级别 | API 字段 |
+| --- | --- | --- |
+| `openai` | `none / minimal / low / medium / high / xhigh / ultra / max` | `reasoning_effort` |
+| `openai-responses` | 同上 | `reasoning.effort` |
+| `anthropic` | `low / medium / high / max` | `output_config.effort` |
+| `google` | `minimal / low / medium / high` | `generationConfig.thinkingConfig.thinkingLevel`，发送大写枚举 |
+
+具体支持的级别仍取决于模型。Google 的等级模式用于 Gemini 3 或更新模型，不自动转换为旧模型的 Token 预算。
+Google 还可通过 `GOOGLE_REASONING_EFFORT` 设置，Anthropic 继续读取 `ANTHROPIC_EFFORT` / `ANTHROPIC_REASONING_EFFORT`。
+旧的 `--thinking-effort` 保留为兼容别名，不能与 `--reasoning-effort` 同时使用。续跑命令统一输出 `--reasoning-effort`。
+`--thinking` / `--no-thinking` 仍只控制 Anthropic adaptive thinking，不与推理强度绑定。
+
+完全使用命令行运行 OpenCode Go 的 Gemini 示例，不需要配置环境变量：
+
+```powershell
+uv run guild-manager run --provider google --base-url https://opencode.ai/inference/go/v1 --model gemini-4-argon-contributor --api-key "YOUR_GO_API_KEY" --reasoning-effort high --preset full
+```
+
+Go 的模型 ID 与权限以账户实际可用项为准，该网关尚未实连验证。Go 主要面向编码代理，请确认服务规则允许你的评测流量。
+明文 API Key 会进入终端历史，注意保管。
+
+`--max-tokens` 对四个 provider 通用（`openai-responses` 映射为 `max_output_tokens`，`google` 映射为 `maxOutputTokens`），
+未通过参数或环境变量设置时，Anthropic 使用 65536，其他 provider 不下发该字段。注意 Anthropic 的 `thinking`
+与 `tool_use` 共用这一份输出预算：预算过小时思考会挤掉工具调用，表现为
+`stop_reason=max_tokens` 的空响应和 `empty_response` 重试，思考强度越高反而越容易丢动作。
 
 常用选项：
 
@@ -138,6 +208,10 @@ uv run guild-manager run --no-color
 除非显式开启。`--debug` 包含完整请求和响应内容，日志可能包含敏感提示词或模型数据，分享前请检查。
 输出重定向到文件时自动禁用动画和 ANSI 样式。`--no-stream` 只控制 API 请求方式，不控制展示详细程度。
 
+模型请求遇到限流、服务暂时不可用、网络超时或断线时，CLI 和工作台会显示原因、等待时间和重试次数。每次请求最多重试 4 次，优先采用服务端的 `Retry-After`。没有有效提示时，从 5 秒起逐次加倍，并加入最多 25% 的随机延迟。累计等待上限为 120 秒，不含请求本身的耗时。如果下一次等待会超出上限，立即报告最后一次错误。流式输出中断时，只重新请求当前步骤，丢弃未完成的回答，不重复执行此前的工具操作。认证失败、权限不足和证书校验失败直接报错。
+
+多局并行运行、观战和经济／经验／战力曲线比较请使用[运行工作台](docs/workbench.md)。旧的专用批次脚本及其命令行测试已退役，曲线和日志投影库仍保留测试。
+
 统计口径：
 
 - 工具预算只计算非 `end_turn` 调用，工具调用总数包含 `end_turn`。失败的回合尝试不算已完成回合。
@@ -145,7 +219,7 @@ uv run guild-manager run --no-color
 - Token 以 API 返回的 usage 为准，并显示提供 usage 的响应数。缺失用量不标成测得的零。
   缓存用量仅在 API 提供时显示，不跨 provider 推算缓存命中率。
 - 续跑后的模型、Token 和游戏统计包含已恢复的历史记录。进程耗时与重试通知数只属于本次执行。
-  重试通知不包含 provider 内部的 HTTP 重试。
+  新运行的重试通知包含客户端发起的网络重试。一次模型步骤发出多次网络请求，仍只算一个模型步骤。
 - 金币支出和经验分配量来自操作前后的状态快照。旧存档缺少快照时显示无法统计，不推算支出。
 
 运行失败或按 `Ctrl+C` 中断时，会显示失败阶段和已创建的存档位置。
@@ -168,10 +242,28 @@ JSON 不包含完整模型调用链，排查请求细节请使用 `--debug` 或�
 
 ## 数据 Preset
 
-项目内置两个 preset：
+项目内置三个 preset：
 
 - `default`：8 回合，适合快速调试和比较
-- `full`：35 回合，适合完整 benchmark
+- `full`：35 回合，正式 LLM 运行固定使用独立的 `full/v1` 评测包
+- `advanced`：35 回合，进阶天赋树。25 个节点消耗金币、材料和公共经验，三种终阶专精互斥，并提供制作折扣和经验投资路线
+
+运行进阶版：
+
+```powershell
+uv run guild-manager run --preset advanced --archive-dir runs/advanced
+uv run guild-manager serve --preset advanced
+```
+
+`advanced` 初始金币为 190。T1—T3 回合末先正常恢复，再将不足有效最大 HP 50% 的角色补到该值，向下取整。已达到保底值的不额外回血，MP 恢复不变，T4 回合末起只按普通公式恢复。保底由 `game.yaml` 的 `rules.turn_recovery.opening_turns` 与 `opening_hp_floor_percent` 配置，未配置时关闭。`default` 和冻结的 `full/v1` 不启用这项补助。
+
+`advanced` 已接入 T12 起开放、整局共享 6 点额度的付费材料兑换，不新增 preset。规则只写入工具说明，回合摘要只加状态行，不增加系统提示词教程。沿用现有协议指纹区分变更前后的版本，整体平衡仍待验证。规则及限制见[材料兑换设计](docs/material-exchange-design.md)。
+
+完整节点、成本和结算规则见 [Advanced 天赋树](docs/talent-tree-expansion-plan.md)。full 的提示词、工具、引擎、评分器和数据已冻结，advanced 的后续改动不会改变 full 正式运行。新的存档记录协议与配置指纹，排行榜按 preset 与版本分组。缺少协议证据的旧存档标记为 `legacy-*`，不自动归入 `v1`。续跑前应核对原协议与数据版本。工作台的续跑与版本确认行为见[停止、关页与恢复](docs/workbench.md#停止关页与恢复)。
+
+advanced 还提供按需查询的[战斗记录与未来刷新工具](docs/information-tools.md)，以及[方案试算、执行与技能配置](docs/tactical-tools.md)。开发版 `default`、`advanced` 的升级和配方查询支持筛选，模型侧默认简表，可用 `detail="full"` 展开。整队 `preview_hunts` 替换模型侧单场预览，每套最多6个对位，默认每回合最多3套，也支持准备方案投影。全回合可试算准备方案，终局前不计算战力。试算扣1次，凭据执行免费，但提交时剩余预算必须不少于方案步数。查询使用普通工具调用额度，不自动把完整日志或未来刷新表加入回合提示词。神官、瘟疫法师与七种印记的法力门槛、行动窗口和默认优先级见[职业培养与印记配置](docs/advanced-combat-builds.md)，仅作用于开发版 `advanced`。
+
+开发版 `default`、`advanced` 的 `write_memo(operations)` 按命名块批量增删改局内备忘。每块记录创建、更新回合，并可设置最后有效回合，未修改且未到期的块持续保留。块名与正文合计最多4000字符，操作返回已用字符数。一批操作占一次普通工具预算，验证全部操作和最终容量后一起提交。每回合自动提供完整有效备忘，优先保存计划、预留资源和核心比较结论，避免抄录面板和随时可查询的列表。旧 `write_memo(content)` 仍兼容整份覆盖和空串清空。续跑和分支重跑从已完成的历史前缀恢复备忘，不继承失败尝试中的更新。接口与有效期规则见[跨回合备忘](docs/tactical-tools.md#跨回合备忘)。此变更由协议指纹区分版本，冻结的 `full/v1` 仍沿用原有的一回合备忘。
 
 游戏数据位于 `data/presets/<preset_name>/`，主要包含：
 
@@ -188,7 +280,23 @@ skills.yaml             技能定义
 
 ## 回放与排行榜
 
+```powershell
+# 先编辑 selection.json 选择要发布的运行，再构建。
+uv run guild-manager build-leaderboard --selection web/leaderboard/selection.json
+uv run guild-manager serve-leaderboard
+```
+
+排行榜默认显示 advanced，可切换 full 历史数据。收录由清单决定，不按运行的协议状态过滤；advanced 与 full 不混排。模型按记录的思考强度区分，原始版本信息留在运行详情中，不重算分数。删掉清单中的条目后重建，不会从旧输出或缓存补回该条目，也不会删除原始存档。`--full-rebuild` 可忽略解析缓存。
+
+原来的目录扫描方式仍可用：`build-leaderboard --run-dir <目录> --output <另一个输出文件>`，按 preset 与协议版本分组，并保留该输出中已有的历史明细。两种来源方式不能同时使用。清单格式和筛选方法见 [排行榜构建](docs/leaderboard.md)。
+
 启动主服务后，可以在 `/replay/` 加载本地 `replay.json`，或浏览 `runs/llm` 下的运行存档。
+
+### 导出离线战报
+
+在工作台历史列表选择“更多 → 导出战报”，或在已完成运行的单局观战、详情侧栏底部点击“导出战报”，即可下载 `guild-report.html`。支持受控运行和 CLI 存档。
+
+战报包含终局队伍立绘、配装、人物成长履历、已记录的正式 Rank、模型用量，以及精选节点和可展开的完整历程。精选按重要事件条件保留，不设条数上限、不按类别凑数，普通操作仍可在完整历程查看。丰富事件仅供战报使用，不增加曲线时间轴节点。缩略图按需内嵌并去重，图片与履历不写入运行存档。单文件可离线打开，无外部资源，不包含模型正文、推理、提示词、备忘录或连接配置，也不重新评分或修改存档。缺失记录保持未知，模型与角色等展示名称仍会保留。范围和更新步骤见[导出离线战报](docs/workbench.md#导出离线战报)。
 
 ### 行动级对照复盘
 
@@ -250,10 +358,10 @@ skills.yaml             技能定义
 
 ### 排行榜
 
-将待统计的 replay JSON 放入 `web/leaderboard/data/`，然后构建并查看排行榜：
+按 [排行榜构建](docs/leaderboard.md) 编辑收录清单，然后构建并查看：
 
 ```powershell
-uv run guild-manager build-leaderboard
+uv run guild-manager build-leaderboard --selection web/leaderboard/selection.json
 uv run guild-manager serve-leaderboard
 ```
 

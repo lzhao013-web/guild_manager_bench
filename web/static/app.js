@@ -60,6 +60,7 @@ const MONSTER_TIER_META = {
   normal: { name: "普通", color: "#a8b2cc" },
   elite:  { name: "精英", color: "#fbbf24" },
   boss:   { name: "首领", color: "#ef5b5b" },
+  challenge: { name: "固定挑战", color: "#c084fc" },
 };
 const DEFAULT_TIER_META = { name: "普通", color: "#a8b2cc" };
 
@@ -73,6 +74,7 @@ const SLOT_ICON = {
   helmet: "🪖",
   armor: "🥋",
   accessory: "💍",
+  ultimate: "🔱",
 };
 
 function classMeta(templateId) {
@@ -106,6 +108,12 @@ function monsterPortraitHtml(monster) {
 
 function slotIcon(slot) {
   return SLOT_ICON[slot] || "📦";
+}
+
+function equipmentIconHtml(templateId, slot) {
+  return templateId
+    ? `<img class="equipment-icon" src="/assets/icons/equipment/${encodeURIComponent(templateId)}.webp" alt="" width="32" height="32" loading="lazy" />`
+    : slotIcon(slot);
 }
 
 window.addEventListener("load", () => {
@@ -620,7 +628,8 @@ function renderRecruitment(obs) {
           </div>
         </div>
       </div>
-      ${candidateStats(candidate.base_stats)}
+      <div class="small muted">${candidate.effective_stats ? "Lv1面板 · 含公会直接属性加成" : "初始基础属性"}</div>
+      ${candidateStats(candidate.effective_stats || candidate.base_stats)}
       <div class="recruit-section">
         <div class="recruit-section-label">属性成长</div>
         <div class="small muted">${statModifierText(candidate.stat_growth_per_level)}</div>
@@ -689,7 +698,7 @@ function renderCrafting(obs) {
     groups.get(key).push(recipe);
   }
   // 槽位显示顺序
-  const order = ["main_hand", "two_hand", "off_hand", "armor", "helmet", "boots", "accessory", "other"];
+  const order = ["main_hand", "two_hand", "off_hand", "armor", "helmet", "boots", "accessory", "ultimate", "other"];
   const sortedKeys = [...groups.keys()].sort((a, b) => {
     const ai = order.indexOf(a); const bi = order.indexOf(b);
     return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
@@ -720,7 +729,7 @@ function craftRowHtml(recipe) {
   return `
     <div class="row craft-row">
       <div class="row-title">
-        <span class="slot-icon">${slotIcon(recipe.output_slot)}</span>
+        <span class="slot-icon">${equipmentIconHtml(recipe.output_template_id, recipe.output_slot)}</span>
         <strong>${escapeHtml(recipe.name)}</strong>
         <span class="${recipe.can_craft ? "ok" : "danger"} small">${recipe.can_craft ? "可合成" : "资源不足"}</span>
       </div>
@@ -751,7 +760,7 @@ function renderEquipment(obs) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   }
-  const order = ["main_hand", "two_hand", "off_hand", "armor", "helmet", "boots", "accessory", "other"];
+  const order = ["main_hand", "two_hand", "off_hand", "armor", "helmet", "boots", "accessory", "ultimate", "other"];
   const sortedKeys = [...groups.keys()].sort((a, b) => {
     const ai = order.indexOf(a); const bi = order.indexOf(b);
     return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
@@ -784,7 +793,7 @@ function equipRowHtml(item) {
   return `
     <div class="row equip-row">
       <div class="row-title">
-        <span class="slot-icon">${slotIcon(item.slot)}</span>
+        <span class="slot-icon">${equipmentIconHtml(item.template_id, item.slot)}</span>
         <strong>${escapeHtml(item.name)}</strong>
         <span class="small ${item.equipped_by ? "equip-equipped" : "muted"}">${equippedInfo}</span>
       </div>
@@ -808,19 +817,24 @@ function renderUpgrades(obs) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(upgrade);
   }
-  const order = ["party", "recovery", "combat", "other"];
+  const order = ["common", "economy", "martial", "survival", "arcane", "party", "recovery", "combat", "other"];
   const sortedKeys = [...groups.keys()].sort((a, b) => {
     const ai = order.indexOf(a); const bi = order.indexOf(b);
     return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
   });
   const labels = {
+    common: { icon: "👥", text: "公共主干" },
+    economy: { icon: "⚒️", text: "经营支线" },
+    martial: { icon: "⚔️", text: "武备天赋" },
+    survival: { icon: "🛡️", text: "生存天赋" },
+    arcane: { icon: "✨", text: "奥术天赋" },
     party:   { icon: "👥", text: "队伍扩张" },
     recovery: { icon: "💚", text: "恢复支援" },
     combat:  { icon: "⚔️", text: "战斗强化" },
     other:   { icon: "✨", text: "其他" },
   };
   const html = sortedKeys.map((key) => {
-    const items = groups.get(key);
+    const items = groups.get(key).sort((a, b) => (a.tier || 1) - (b.tier || 1));
     const meta = labels[key] || labels.other;
     return renderGroupSection({
       id: `upgrade-${key}`,
@@ -835,6 +849,7 @@ function renderUpgrades(obs) {
 }
 
 function upgradeGroupKey(upgrade) {
+  if (upgrade.branch) return upgrade.branch;
   if ((upgrade.party_size_bonus || 0) > 0) return "party";
   const s = upgrade.stats || {};
   if ((s.recovery || 0) > 0 || (s.mp_recovery || 0) > 0 || (s.mp || 0) > 0) return "recovery";
@@ -851,6 +866,7 @@ function upgradeGroupSummary(items) {
 }
 
 function upgradeRowHtml(obs, upgrade) {
+  if (upgrade.branch) return talentRowHtml(obs, upgrade);
   const state = upgrade.unlocked ? "已解锁" : upgrade.can_purchase ? "可购买" : "不可购买";
   const stateClass = upgrade.unlocked || upgrade.can_purchase ? "ok" : "danger";
   return `
@@ -865,6 +881,29 @@ function upgradeRowHtml(obs, upgrade) {
       ${upgrade.unlocked ? "" : `<div class="upgrade-action"><button type="button" class="btn-primary" ${disabled(!upgrade.can_purchase)} onclick="purchaseUpgrade('${upgrade.upgrade_id}')">购买</button></div>`}
     </div>
   `;
+}
+
+function talentRowHtml(obs, upgrade) {
+  const conflict = upgrade.missing?.exclusive_upgrade_ids?.length > 0;
+  const status = upgrade.unlocked ? "已解锁" : conflict ? "互斥锁定" : upgrade.can_purchase ? "可研究" : "未满足条件";
+  const economy = [
+    upgrade.craft_gold_discount_percent ? `后续制作金币费用降低 ${upgrade.craft_gold_discount_percent}%` : "",
+    upgrade.hunt_experience_bonus_percent ? `后续胜利讨伐经验增加 ${upgrade.hunt_experience_bonus_percent}%` : "",
+    upgrade.hunt_gold_bonus_percent ? `后续胜利讨伐金币增加 ${upgrade.hunt_gold_bonus_percent}%` : "",
+    upgrade.elite_boss_gold_bonus_percent ? `精英、首领金币额外增加 ${upgrade.elite_boss_gold_bonus_percent}%` : "",
+    upgrade.monster_refresh_discount_percent ? `刷新基础价降低 ${upgrade.monster_refresh_discount_percent}%` : "",
+  ].filter(Boolean).join(" · ");
+  return `<div class="row upgrade-row" data-talent-id="${escapeHtml(upgrade.upgrade_id)}">
+    <div class="row-title"><strong>${escapeHtml(upgrade.name)}</strong><span class="${upgrade.unlocked || upgrade.can_purchase ? 'ok' : 'danger'} small">第${upgrade.tier}阶 · ${status}</span></div>
+    <div class="small">消耗：金币 ${upgrade.gold_cost} · 公共经验 ${upgrade.experience_cost} · ${materialsText(upgrade.material_costs)}</div>
+    <div class="small">${statModifierText(upgrade.stats)}${upgrade.party_size_bonus ? ` · 队伍上限 +${upgrade.party_size_bonus}` : ""}${economy ? ` · ${economy}` : ""}</div>
+    ${upgrade.description ? `<div class="small muted">${escapeHtml(upgrade.description)}</div>` : ""}
+    <div class="small muted">前置全部满足：${upgradePrereqText(obs, upgrade.required_upgrade_ids)}</div>
+    ${upgrade.exclusive_upgrade_ids.length ? `<div class="small danger">互斥：${upgradePrereqText(obs, upgrade.exclusive_upgrade_ids)}（不可洗点）</div>` : ""}
+    ${upgrade.skills.length ? skillList(upgrade.skills, "天赋技能") : ""}
+    ${!upgrade.unlocked && !upgrade.can_purchase ? `<div class="small danger">未满足：${missingText(upgrade.missing)}</div>` : ""}
+    ${upgrade.unlocked ? "" : `<div class="upgrade-action"><button type="button" class="btn-primary" ${disabled(!upgrade.can_purchase)} onclick="purchaseUpgrade('${upgrade.upgrade_id}')">研究</button></div>`}
+  </div>`;
 }
 
 function renderGroupSection({ id, title, count, summary, items, defaultOpen = false }) {
@@ -1214,7 +1253,7 @@ function combatEventText(event) {
   return `
     <div class="combat-line">
       <span>#${event.action_index} t=${event.time_elapsed}</span>
-      <span>${escapeHtml(actor)} ${escapeHtml(action)}，造成 ${event.damage} 伤害，${escapeHtml(target)} HP ${event.target_hp}${healing}</span>
+      <span>${escapeHtml(actor)} ${escapeHtml(action)}，造成 ${event.damage} 伤害，${escapeHtml(target)} HP ${event.target_hp}${healing}${event.mp_restored ? `，自身恢复 ${event.mp_restored} MP` : ""}</span>
     </div>
   `;
 }
@@ -1524,7 +1563,7 @@ function equipmentSlotCell(adventurer, slot) {
     return `
       <div class="slot-cell filled">
         <div class="inline slot-head">
-          <span class="slot-icon">${slotIcon(slot.slot)}</span>
+          <span class="slot-icon">${equipmentIconHtml(slot.item.template_id, slot.slot)}</span>
           <strong>${slotName(slot.slot)}</strong>
           <button type="button" ${disabled()} onclick="unequip('${adventurer.adventurer_id}', '${slot.slot}')">卸下</button>
         </div>
@@ -1580,6 +1619,9 @@ function missingEntryText(key, value) {
     const limit = value.limit ?? "?";
     return `队伍已满（${current}/${limit}）`;
   }
+  if (key === "experience") return `公共经验 ${value}`;
+  if (key === "materials") return `材料 ${materialsText(value)}`;
+  if (key === "exclusive_upgrade_ids") return `已选择互斥天赋 ${value.map(upgradeName).join("、")}`;
   if (key === "required_upgrade_ids") {
     const values = Array.isArray(value) ? value : [value];
     return `前置升级 ${values.map(upgradeName).join("、")}`;
@@ -1609,6 +1651,9 @@ function materialName(key) {
     demon_core: "恶魔核心",
     soul_shard: "灵魂碎片",
     dragon_blood: "龙血",
+    siege_core: "破城核心",
+    aegis_core: "不屈核心",
+    renewal_core: "轮回核心",
   }[key] || key;
 }
 
@@ -1634,7 +1679,7 @@ function skillTag(skill) {
 
 function skillDescText(skill) {
   const parts = [];
-  parts.push(skill.kind === "active" ? "主动" : "被动");
+  parts.push(skill.trigger === "action_start" ? "自动回复，自身行动开始，不占主动选择，不额外普攻" : skill.kind === "active" ? "主动" : "被动");
   if (skill.mp_cost > 0) parts.push(`消耗 ${skill.mp_cost} MP`);
   if (skill.free) parts.push("即时（附赠普攻）");
   if (skill.once_per_battle) parts.push("每场限一次");
@@ -1647,6 +1692,7 @@ function skillDescText(skill) {
     if (eff.type === "heal") parts.push(`治疗 ${eff.value} HP`);
     if (eff.type === "heal_percent") parts.push(`治疗 ${Math.round(eff.value * 100)}% 最大HP`);
     if (eff.type === "mp_restore") parts.push(`${eff.target === "self" ? "自身" : "目标"}恢复 ${eff.value} MP`);
+    if (eff.type === "mp_restore_percent") parts.push(`恢复 ${Math.round(eff.value * 100)}% 最大MP${eff.minimum ? `，至少 ${eff.minimum} MP` : ""}`);
     if (eff.type === "damage_bonus") parts.push(`伤害 +${eff.value}`);
     if (eff.type === "true_damage") parts.push(`真实伤害 ${eff.value}`);
     if (eff.type === "self_damage") parts.push(`自身受伤 ${eff.value}`);
@@ -1803,6 +1849,7 @@ function slotName(slot) {
     helmet: "头盔",
     armor: "护甲",
     accessory: "饰品",
+    ultimate: "终极印记",
   }[slot] || slot;
 }
 
@@ -1900,9 +1947,9 @@ function llmPayload(options = {}) {
   if (thinking) {
     payload.thinking = thinking === "true";
   }
-  const thinkingEffort = readOptionalValue("llmThinkingEffort");
-  if (thinkingEffort) {
-    payload.thinking_effort = thinkingEffort;
+  const reasoningEffort = readOptionalValue("llmReasoningEffort");
+  if (reasoningEffort) {
+    payload.reasoning_effort = reasoningEffort;
   }
   if (options.resumeRunId) {
     payload.resume_run_id = options.resumeRunId;
@@ -1989,6 +2036,10 @@ function handleLlmEvent(event) {
       state.llm.openToolTrace.delete(toolId);
     }
   } else if (event.type === "retry") {
+    if (event.scope === "model_request" && state.llm.currentModelEntry) {
+      state.llm.currentModelEntry.text = "";
+      state.llm.currentModelEntry.reasoningText = "";
+    }
     state.llm.transcript.push({ kind: "retry", reason: event.reason, text: event.message });
   } else if (event.type === "turn_completed") {
     const timingUsage = aggregateTranscriptTiming();
@@ -2315,6 +2366,11 @@ const LLM_PRESETS = {
     base_url: "https://api.anthropic.com",
     model: "claude-sonnet-4-6",
   },
+  google: {
+    provider: "google",
+    base_url: "https://generativelanguage.googleapis.com/v1beta",
+    model: "gemini-2.5-flash",
+  },
 };
 
 function applyLlmPreset(value) {
@@ -2331,20 +2387,41 @@ function applyLlmPreset(value) {
   $("llmPresetSelect").value = "";
 }
 
+const LLM_REASONING_EFFORTS = {
+  openai: ["none", "minimal", "low", "medium", "high", "xhigh", "ultra", "max"],
+  "openai-responses": ["none", "minimal", "low", "medium", "high", "xhigh", "ultra", "max"],
+  anthropic: ["low", "medium", "high", "max"],
+  google: ["minimal", "low", "medium", "high"],
+};
+
 function syncLlmProviderFields() {
-  const isAnthropic = $("llmProvider")?.value === "anthropic";
+  const provider = $("llmProvider")?.value;
+  const isAnthropic = provider === "anthropic";
+  const isGoogle = provider === "google";
   document.querySelectorAll("[data-anthropic-control]").forEach((element) => {
     element.hidden = !isAnthropic;
   });
+  const effortInput = $("llmReasoningEffort");
+  if (effortInput) {
+    const allowedEfforts = LLM_REASONING_EFFORTS[provider];
+    for (const option of effortInput.options) {
+      const unsupported = option.value !== "" && !allowedEfforts.includes(option.value);
+      option.hidden = unsupported;
+      option.disabled = unsupported;
+    }
+    if (effortInput.value && !allowedEfforts.includes(effortInput.value)) {
+      effortInput.value = "";
+    }
+  }
   const modelInput = $("llmModel");
   const baseUrlInput = $("llmBaseUrl");
   if (modelInput) {
-    modelInput.placeholder = isAnthropic ? "ANTHROPIC_MODEL" : "OPENAI_MODEL";
+    modelInput.placeholder = isAnthropic ? "ANTHROPIC_MODEL" : isGoogle ? "GOOGLE_MODEL" : "OPENAI_MODEL";
   }
   if (baseUrlInput) {
     baseUrlInput.placeholder = isAnthropic
       ? "https://api.anthropic.com"
-      : "https://api.openai.com/v1";
+      : isGoogle ? "https://generativelanguage.googleapis.com/v1beta" : "https://api.openai.com/v1";
   }
 }
 
@@ -2368,7 +2445,7 @@ function labelOf(id) {
     llmScoringSeed: "评分 Seed",
     llmTemperature: "Temperature",
     llmThinking: "Anthropic 思考",
-    llmThinkingEffort: "Anthropic 思考强度",
+    llmReasoningEffort: "推理强度",
   };
   return labels[id] || id;
 }
@@ -2610,13 +2687,13 @@ function renderToolResultInline(tool, toolName) {
 const MUTATING_TOOL_NAMES = new Set([
   "craft_equipment", "purchase_upgrade", "allocate_experience",
   "recruit_adventurer", "dismiss_adventurer", "equip_item",
-  "unequip_item", "end_turn", "write_memo",
+  "unequip_item", "end_turn", "write_memo", "exchange_materials",
 ]);
 
 const REPLAY_STATE_MUTATING_TOOL_NAMES = new Set([
   "craft_equipment", "purchase_upgrade", "allocate_experience",
   "recruit_adventurer", "dismiss_adventurer", "equip_item",
-  "unequip_item", "end_turn",
+  "unequip_item", "end_turn", "exchange_materials",
 ]);
 
 function isMutatingTool(name) {
@@ -3174,7 +3251,6 @@ function updateLoadedRunMetadata(runId, replay) {
   if (!run || !replay || typeof replay !== "object") return;
   run.has_observations = hasReplayObservations(replay);
   if (replay.score && typeof replay.score === "object") {
-    run.score = replay.score.score;
     run.rank_score = replay.score.rank_score;
   }
 }
@@ -3447,19 +3523,10 @@ function renderTurnTimingUsage(tu) {
 }
 
 function formatScore(score) {
-  if (!score || typeof score !== "object") {
+  if (!score || typeof score !== "object" || score.rank_score == null) {
     return "";
   }
-  const hasScore = score.score !== undefined && score.score !== null;
-  const hasRank = score.rank_score !== undefined && score.rank_score !== null;
-  if (!hasScore && !hasRank) {
-    return "";
-  }
-  let text = hasScore ? `得分 ${score.score}` : "";
-  if (score.rank_score !== undefined && score.rank_score !== null) {
-    text += `${text ? " · " : ""}段位 ${Math.round(score.rank_score)}`;
-  }
-  return text;
+  return `段位 ${Math.round(score.rank_score)}`;
 }
 
 function renderRunSummary(entry) {
@@ -3735,6 +3802,7 @@ function toolLabel(name) {
     preview_battle: "预览战斗",
     preview_team_power: "预览战力",
     craft_equipment: "制作装备",
+    exchange_materials: "兑换材料",
     purchase_upgrade: "购买升级",
     allocate_experience: "分配经验",
     recruit_adventurer: "招募冒险者",

@@ -33,7 +33,8 @@ _TOOL_NAMES = {
     "purchase_upgrade": "升级公会", "allocate_experience": "分配经验",
     "recruit_adventurer": "招募冒险者", "dismiss_adventurer": "解散冒险者",
     "equip_item": "穿戴装备", "unequip_item": "卸下装备",
-    "preview_battle": "模拟对战", "preview_team_power": "预览队伍评分",
+    "preview_battle": "模拟对战", "preview_hunts": "预览讨伐方案", "preview_team_power": "方案试算", "execute_plan": "执行方案",
+    "preview_monster_refresh": "预览怪物刷新", "refresh_monsters": "刷新怪物",
     "write_memo": "保存备忘录", "end_turn": "安排讨伐并结束回合",
 }
 _FAILURES = {
@@ -140,7 +141,7 @@ class RunReporter:
         # 白名单避免将 API Key、URL 中的凭证或 extra_body 打印到配置面板。
         self.settings = {
             name: getattr(config, name)
-            for name in ("model", "timeout", "reasoning_effort", "thinking", "effort")
+            for name in ("model", "timeout", "max_tokens", "reasoning_effort", "thinking", "effort")
             if hasattr(config, name)
         }
         self.settings["streaming"] = streaming
@@ -302,8 +303,13 @@ class RunReporter:
             reason = event["reason"]
             self.retries[reason] += 1
             count = f" {event['retry_count']}/{event['total_allowed']}" if kind == "turn_retry" else ""
-            self._print(self._text(f"重试{count} · {_FAILURES.get(reason, reason)}", "yellow"))
-            self._stage("正在准备重试")
+            if event.get("scope") == "model_request":
+                self.stream_tail = ""
+                self._print(self._text(event["message"], "yellow"))
+                self._stage("正在等待模型重试")
+            else:
+                self._print(self._text(f"重试{count} · {_FAILURES.get(reason, reason)}", "yellow"))
+                self._stage("正在准备重试")
         elif kind == "checkpoint_started":
             self.checkpoint_phase = (self.phase, self.phase_started)
             self._stage("正在写入存档")
@@ -323,6 +329,9 @@ class RunReporter:
         thinking = self.settings.get("thinking")
         if thinking is not None:
             parts.append("thinking 开启" if thinking else "thinking 关闭")
+        max_tokens = self.settings.get("max_tokens")
+        if max_tokens is not None:
+            parts.append(f"输出上限 {max_tokens}")
         return " · ".join(parts)
 
     def _start_turn(self, observation: dict[str, Any]) -> None:
@@ -413,12 +422,32 @@ class RunReporter:
         if name == "write_memo":
             memo = result["memo"]
             content = memo["content"].replace("\n", " ")
+            if "updated_turn" in memo:
+                if "blocks" in memo:
+                    action = f"备忘录已更新 · {len(memo['blocks'])} 块"
+                else:
+                    action = "备忘录已覆盖" if content else "备忘录已清空"
+                usage = f" · 已用 {memo['used_chars']}/{memo['max_chars']} 字符" if "used_chars" in memo else ""
+                return f"{action} · T{memo['updated_turn']}{usage} · {content[:100]}{'…' if len(content) > 100 else ''}"
             return f"备忘录已保存 · 共 {memo['count']} 条 · {content[:100]}{'…' if len(content) > 100 else ''}"
+        if name == "preview_monster_refresh":
+            return f"预览怪物刷新 · 第{result['refresh_number']}次 · 实刷需{result['gold_cost']}金币（未执行）"
+        if name == "preview_hunts":
+            reward = result["reward"]
+            return (f"预览讨伐方案 · {len(result['battles'])}个对位 · "
+                    f"金币{reward['gold']}、经验{reward['experience']}（未执行）")
         if name == "preview_battle":
             p = result["preview"]
             return f"模拟对战 · {p['adventurer_name']} → {p['monster_name']} · {'胜利' if p['won'] else '未获胜'}（非实际讨伐）"
         if name == "preview_team_power":
-            return f"预览队伍评分 · Rank Score {result['rank_score']:.1f}"
+            if "rank_score_delta" in result:
+                return (f"方案试算 · Rank Score {result['current_rank_score']:.1f} → "
+                        f"{result['projected_rank_score']:.1f}（未执行）")
+            if "rank_score" in result:
+                return f"方案试算 · Rank Score {result['rank_score']:.1f}（未执行）"
+            return f"方案试算 · {result['operation_count']}步（未执行，不估算战力）"
+        if name == "execute_plan":
+            return "方案已提交，未重复执行" if result["already_executed"] else f"已执行{result['operation_count']}步方案"
         return label
 
     def _changes(self, result: dict[str, Any]) -> None:
@@ -436,7 +465,10 @@ class RunReporter:
                 f"  Lv.{adventurer['level']} · 生命 {adventurer['resources']['current_hp']}/{stats['hp']}"
                 f" · 攻击 {stats['attack']} / 防御 {stats['defense']}", "dim",
             ))
-        for change in result.get("event", {}).get("changes", []):
+        changes = list(result.get("event", {}).get("changes", []))
+        if result.get("plan_id") and not result.get("already_executed"):
+            changes.extend(change for event in result.get("events", []) for change in event.get("changes", []))
+        for change in changes:
             if change["kind"] == "turn":
                 continue
             before, current = change.get("before"), change.get("after")
@@ -512,7 +544,10 @@ class RunReporter:
         for key, flag in (("game_seed", "--game-seed"), ("scoring_seed", "--scoring-seed")):
             parts += [flag, str(self.data[key])]
         parts += ["--max-tool-calls-per-turn", str(self.config["max_tool_calls_per_turn"])]
-        for key, flag in (("reasoning_effort", "--reasoning-effort"), ("effort", "--thinking-effort"), ("timeout", "--timeout")):
+        effort = self.settings.get("effort") if self.provider == "anthropic" else self.settings.get("reasoning_effort")
+        if effort is not None:
+            parts += ["--reasoning-effort", effort]
+        for key, flag in (("max_tokens", "--max-tokens"), ("timeout", "--timeout")):
             if self.settings.get(key) is not None:
                 parts += [flag, str(self.settings[key])]
         if self.settings.get("thinking") is not None:
@@ -618,7 +653,7 @@ class RunReporter:
             ("输入 Token", token_text("input_tokens", "input")),
             ("输出 Token", token_text("output_tokens", "output")),
             ("工具调用", f"{tools['total']} 次 / 成功 {tools['successful']} / 失败 {tools['failed']}"),
-            ("本次重试通知", f"{sum(self.retries.values())} 次（不含 provider 内部 HTTP 重试）"),
+            ("本次重试通知", f"{sum(self.retries.values())} 次"),
         ]
         for key, label in (("read_tokens", "缓存读取 Token"), ("created_tokens", "缓存创建 Token")):
             if key in report["cache_usage"]:

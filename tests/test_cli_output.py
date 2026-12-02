@@ -81,6 +81,29 @@ def reporter_for(stream, *, mode="watch", width=100, terminal=False, **kwargs):
     return reporter
 
 
+@pytest.mark.parametrize("name,result,expected", [
+    ("preview_hunts", {"battles": [{}, {}], "reward": {"gold": 80, "experience": 150}}, "2个对位 · 金币80、经验150（未执行）"),
+    ("preview_team_power", {"operation_count": 2}, "不估算战力"),
+    ("preview_team_power", {"current_rank_score": 10, "projected_rank_score": 12, "rank_score_delta": 2}, "10.0 → 12.0"),
+    ("preview_team_power", {"rank_score": 9}, "Rank Score 9.0"),
+    ("execute_plan", {"operation_count": 2, "already_executed": False}, "已执行2步方案"),
+    ("execute_plan", {"operation_count": 2, "already_executed": True}, "未重复执行"),
+])
+def test_plan_summaries_support_global_preview_execution_and_frozen_full(name, result, expected):
+    reporter = reporter_for(io.StringIO())
+    assert expected in reporter._query_summary(name, result)
+
+
+@pytest.mark.parametrize("memo,expected", [
+    ({"content": "长期计划", "updated_turn": 2, "max_chars": 500}, "备忘录已覆盖 · T2 · 长期计划"),
+    ({"content": "", "updated_turn": 3, "max_chars": 500}, "备忘录已清空 · T3"),
+    ({"content": "旧版备忘", "count": 2}, "备忘录已保存 · 共 2 条 · 旧版备忘"),
+])
+def test_memo_summary_supports_persistent_writes_clearing_and_frozen_full(memo, expected):
+    reporter = reporter_for(io.StringIO())
+    assert expected in reporter._query_summary("write_memo", {"memo": memo})
+
+
 def test_watch_output_describes_game_changes_and_actual_battles(recorded_run):
     events, run, candidate, agent = recorded_run
     stream = io.StringIO()
@@ -240,6 +263,40 @@ def test_resume_counts_completed_turns_not_failed_attempts_and_keeps_score_delta
     assert "--game-seed" in command and "--scoring-seed" in command
     assert "'runs/path with space'" in command
     assert "secret-key" not in command
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "google"])
+def test_resume_preserves_provider_effort_with_unified_flag(recorded_run, monkeypatch, provider):
+    from guild_manager_bench.bench.llm import AnthropicMessagesConfig, GoogleGenerateContentConfig
+    from guild_manager_bench.bench.llm.runner import _compute_run_stats
+
+    events, run, _, _ = recorded_run
+    reporter = RunReporter(Console(file=io.StringIO()), provider=provider, mode="quiet")
+    config = (
+        AnthropicMessagesConfig(model="test-model", effort="high", thinking=True)
+        if provider == "anthropic" else GoogleGenerateContentConfig(model="test-model", reasoning_effort="high")
+    )
+    reporter.configure(config, streaming=True)
+    reporter.on_event(events[0])
+    reporter.on_event({
+        "type": "run_resumed", "archive": {"directory": "runs/effort"},
+        "stats": _compute_run_stats(run), "last_rank_score": 40.0,
+        "restored_observation": {"turn": 2},
+    })
+    command = reporter.resume_command()
+    assert command.count("--reasoning-effort high") == 1
+    assert "--thinking-effort" not in command
+
+    import shlex
+    import sys
+    from guild_manager_bench import cli
+
+    captured = {}
+    monkeypatch.setattr(cli, "_run", lambda args: captured.update(vars(args)))
+    monkeypatch.setattr(sys, "argv", shlex.split(command))
+    cli.main()
+    assert captured["provider"] == provider
+    assert captured["reasoning_effort"] == "high"
 
 
 def test_json_abort_has_no_human_output_and_does_not_claim_missing_checkpoint(recorded_run):

@@ -12,24 +12,51 @@ def skill_summary(skills: Any) -> str:
     return "; ".join(values)
 
 
-def skill_summary_lines(skills: Any) -> tuple[str, ...]:
-    """Return one formatted line per skill for LLM-visible text."""
+def skill_summary_lines(skills: Any, *, compact: bool = False) -> tuple[str, ...]:
+    """主动技能按战斗检查顺序展示，被动技能按原顺序置后。"""
 
     values = [
         skill
         for skill in _sequence(skills)
         if isinstance(skill, Mapping)
     ]
-    return tuple(_skill_text(skill) for skill in values)
+    active_skills = sorted(
+        (skill for skill in values if skill.get("kind") != "passive" and skill.get("trigger") != "action_start"),
+        key=lambda skill: (-skill.get("priority", 0), skill.get("skill_id", "")),
+    )
+    automatic_skills = sorted((skill for skill in values if skill.get("trigger") == "action_start"), key=lambda skill: (-skill.get("priority", 0), skill.get("skill_id", "")))
+    passive_skills = [skill for skill in values if skill.get("kind") == "passive"]
+    formatter = _compact_skill_text if compact else _skill_text
+    return tuple(formatter(skill) for skill in (*automatic_skills, *active_skills, *passive_skills))
+
+
+def tactics_summary_lines(tactics: Any) -> tuple[str, ...]:
+    """展示可配置技能的字符串 ID，包含已停用技能。"""
+    if not isinstance(tactics, Mapping):
+        return ()
+    priority = ", ".join(tactics["skill_priority"]) or "默认顺序"
+    disabled = ", ".join(tactics["disabled_skills"]) or "无"
+    lines = [f"主动技能配置：优先 {priority}，停用 {disabled}"]
+    for skill in tactics["available_active_skills"]:
+        suffix = "（已停用）" if skill["skill_id"] in tactics["disabled_skills"] else ""
+        detail = _skill_text(skill) if suffix else skill["name"]
+        role = "自动回复，仅可停用" if skill.get("trigger") == "action_start" else "可配置技能"
+        lines.append(f"{role} ID {skill['skill_id']}{suffix}：{detail}")
+    return tuple(lines)
 
 
 def _skill_text(skill: Mapping[str, Any]) -> str:
     name = str(skill.get("name") or skill.get("skill_id") or "技能")
     kind = skill.get("kind")
     condition = _condition_text(skill.get("condition")) or "总是"
+    once_per_battle = bool(skill.get("once_per_battle"))
     effects = [
-        _effect_text(effect)
-        for effect in _sequence(skill.get("effects"))
+        _effect_text(
+            effect,
+            omit_self_prefix=kind == "passive" and index > 0,
+            parent_once_per_battle=once_per_battle,
+        )
+        for index, effect in enumerate(_sequence(skill.get("effects")))
         if isinstance(effect, Mapping)
     ]
     effect_text = "，".join(effect for effect in effects if effect) or "无"
@@ -37,21 +64,56 @@ def _skill_text(skill: Mapping[str, Any]) -> str:
     if kind == "passive":
         return f"{name}：被动技能。生效条件：{condition}。效果：{effect_text}。"
 
+    automatic = skill.get("trigger") == "action_start"
+    label = "自动回复" if automatic else "即时主动技能" if skill.get("free") else "主动技能"
     sentences = [
-        f"{name}：{'即时主动技能' if skill.get('free') else '主动技能'}。"
+        f"{name}：{label}。"
+        f"技能ID {skill.get('skill_id', '')}。"
     ]
     limits: list[str] = []
     mp_cost = skill.get("mp_cost")
     if isinstance(mp_cost, int | float) and mp_cost:
         limits.append(f"需要{_number(mp_cost)}MP")
-    if skill.get("once_per_battle"):
+    if once_per_battle:
         limits.append("每场战斗最多触发一次")
     if limits:
         sentences.append("限制：" + "，".join(limits) + "。")
     sentences.append(f"触发条件：{condition}。")
-    replacement = "触发后不替代普通攻击" if skill.get("free") else "触发后替代普通攻击"
+    replacement = ("自身行动开始、持续状态结算后触发，不占主动选择，不额外普攻" if automatic
+                   else "触发后不替代普通攻击" if skill.get("free") else "触发后替代普通攻击")
     sentences.append(f"效果：{replacement}，{effect_text}。")
     return "".join(sentences)
+
+
+def class_restriction_text(class_ids: Sequence[str], names: Sequence[str]) -> str:
+    """职业限制保留中文名和可直接用于筛选的 ID，兼容只有名称的旧记录。"""
+    if not class_ids:
+        return "、".join(names)
+    return "、".join(
+        f"{name}（class_id={class_id}）" if name != class_id else f"class_id={class_id}"
+        for class_id, name in zip(class_ids, names or class_ids, strict=True)
+    )
+
+
+def modifier_summary(stats: Mapping[str, Any]) -> str:
+    """只展示非零属性增量，战后恢复与战斗内恢复保持区分。"""
+    return "、".join(f"{_stat_text(key)}{value:+g}" for key, value in stats.items() if value)
+
+
+def _compact_skill_text(skill: Mapping[str, Any]) -> str:
+    kind = skill["kind"]
+    automatic = skill.get("trigger") == "action_start"
+    label = ("被动" if kind == "passive" else "自动回复，不占主动、不追加普攻" if automatic
+             else "即时主动，施放后追加普攻" if skill.get("free") else "普通主动，替代普攻")
+    limits = [label]
+    if kind != "passive":
+        limits.append(f"耗{_number(skill['mp_cost'])}MP")
+    if skill["once_per_battle"]:
+        limits.append("每场1次")
+    limits.append(_condition_text(skill["condition"]))
+    effects = "，".join(_effect_text(effect, parent_once_per_battle=skill["once_per_battle"])
+                       for effect in skill["effects"])
+    return f"{skill['name']} [{skill['skill_id']}]：{'，'.join(limits)}。{effects}。"
 
 
 def _condition_text(value: Any) -> str:
@@ -89,19 +151,26 @@ def _condition_text(value: Any) -> str:
     if condition_type == "target_mp_pct_gte":
         return f"目标MP不低于{_percent(value.get('value'))}"
     if condition_type == "action_index_lte":
-        return f"行动序号不超过{_number(value.get('value'))}"
+        return f"双方累计行动序号不超过{_number(value.get('value'))}"
     if condition_type == "action_index_gte":
-        return f"行动序号至少为{_number(value.get('value'))}"
+        return f"双方累计行动序号至少为{_number(value.get('value'))}"
     condition_value = value.get("value")
     return raw if condition_value is None else f"{raw}:{condition_value}"
 
 
-def _effect_text(effect: Mapping[str, Any], *, status_context: bool = False) -> str:
+def _effect_text(
+    effect: Mapping[str, Any],
+    *,
+    status_context: bool = False,
+    omit_self_prefix: bool = False,
+    parent_once_per_battle: bool = False,
+) -> str:
     effect_type = effect.get("type")
     value = effect.get("value")
     stat = effect.get("stat")
     target = effect.get("target")
     target_text = _effect_target_text(target, status_context=status_context)
+    stat_prefix = "" if omit_self_prefix and target in (None, "self") else target_text
     stat_text = _stat_text(stat)
     if status_context:
         if effect_type == "true_damage":
@@ -113,19 +182,22 @@ def _effect_text(effect: Mapping[str, Any], *, status_context: bool = False) -> 
         if effect_type == "mp_restore":
             return f"{target_text}每次行动开始恢复{_number(value)}点MP"
         if effect_type == "stat_bonus":
-            return f"{target_text}{stat_text}+{_number(value)}"
+            return f"{stat_prefix}{stat_text}+{_number(value)}"
         if effect_type == "stat_multiplier":
-            return f"{target_text}{stat_text}×{_number(value)}"
+            return f"{stat_prefix}{stat_text}×{_number(value)}"
     if effect_type == "damage_multiplier":
-        return f"造成普通攻击伤害的{_number(value)}倍"
+        return f"造成一段“扣防后普攻伤害×{_number(value)}”的伤害，向下取整且最低1点"
     if effect_type == "heal":
         return f"为{target_text}恢复{_number(value)}点HP"
     if effect_type == "heal_percent":
         return f"为{target_text}恢复{_percent(value)}最大HP"
     if effect_type == "mp_restore":
         return f"为{target_text}恢复{_number(value)}点MP"
+    if effect_type == "mp_restore_percent":
+        minimum = f"，至少{_number(effect['minimum'])}MP" if effect.get("minimum") else ""
+        return f"为{target_text}恢复{_percent(value)}最大MP{minimum}"
     if effect_type == "damage_bonus":
-        return f"在普通攻击伤害上额外+{_number(value)}"
+        return f"造成一段“普通攻击伤害＋{_number(value)}”的伤害"
     if effect_type == "true_damage":
         return f"造成{_number(value)}点无视防御伤害"
     if effect_type == "atk_ratio_damage":
@@ -135,33 +207,43 @@ def _effect_text(effect: Mapping[str, Any], *, status_context: bool = False) -> 
     if effect_type == "apply_status":
         status = effect.get("status")
         if isinstance(status, Mapping):
-            return f"对{target_text}施加状态：{_status_text(status)}"
+            return f"对{target_text}施加状态：{_status_text(status, omit_stack=parent_once_per_battle)}"
         return f"对{target_text}施加状态"
     if effect_type == "stat_bonus":
-        return f"{target_text}{stat_text}+{_number(value)}"
+        return f"{stat_prefix}{stat_text}+{_number(value)}"
     if effect_type == "stat_multiplier":
-        return f"{target_text}{stat_text}×{_number(value)}"
+        return f"{stat_prefix}{stat_text}×{_number(value)}"
     if stat is not None:
         return f"{effect_type}:{stat_text}:{_number(value)}"
     return f"{effect_type}:{_number(value)}"
 
 
-def _status_text(status: Mapping[str, Any]) -> str:
+def _status_text(status: Mapping[str, Any], *, omit_stack: bool = False) -> str:
     name = str(status.get("name") or status.get("status_id") or "状态")
     duration = status.get("duration")
     polarity = _status_polarity_text(status.get("polarity"))
-    stack = _status_stack_text(status.get("stack_mode"))
-    effects = [
-        _effect_text(effect, status_context=True)
-        for effect in _sequence(status.get("effects"))
-        if isinstance(effect, Mapping)
-    ]
-    effect_text = "；".join(effect for effect in effects if effect)
+    stack = "" if omit_stack else _status_stack_text(status.get("stack_mode"))
+    effects = []
+    seen_stat_subject = False
+    for effect in _sequence(status.get("effects")):
+        if not isinstance(effect, Mapping):
+            continue
+        is_stat = effect.get("type") in {"stat_bonus", "stat_multiplier"}
+        text = _effect_text(
+            effect,
+            status_context=True,
+            omit_self_prefix=is_stat and seen_stat_subject,
+        )
+        if is_stat:
+            seen_stat_subject = True
+        if text:
+            effects.append(text)
+    effect_text = "，".join(effects)
     parts = []
     if polarity:
         parts.append(f"{polarity}状态")
     if isinstance(duration, int | float):
-        parts.append(f"持续{_number(duration)}次行动")
+        parts.append(f"持续状态持有者的{_number(duration)}次行动")
     if stack:
         parts.append(stack)
     if effect_text:

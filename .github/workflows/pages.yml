@@ -2,10 +2,12 @@ name: Deploy Leaderboard
 
 on:
   push:
-    branches: ["main"]
+    branches: [main]
     paths:
-      - "web/leaderboard/**"
-      - ".github/workflows/pages.yml"
+      - 'web/leaderboard/**'
+      - 'web/assets/table-resize.*'
+      - 'scripts/package_leaderboard_pages.py'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:
@@ -19,6 +21,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -26,10 +29,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Package published leaderboard and shared assets
+        run: python3 scripts/package_leaderboard_pages.py "$RUNNER_TEMP/leaderboard-site"
       - uses: actions/upload-pages-artifact@v4
         with:
           name: github-pages-${{ github.run_attempt }}
-          path: web/leaderboard
+          path: ${{ runner.temp }}/leaderboard-site
       - id: deployment
         uses: actions/deploy-pages@v4
         with:

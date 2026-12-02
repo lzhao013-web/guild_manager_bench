@@ -10,6 +10,7 @@ from guild_manager_bench.bench.llm import (
     LlmAgentResponse,
     LlmRunConfig,
     LlmToolCall,
+    Memo,
     TurnToolHarness,
     build_endgame_system_prompt,
     build_system_prompt,
@@ -95,6 +96,14 @@ def test_run_llm_game_completes_when_agent_ends_each_turn() -> None:
     assert run.final_observation["finished"] is True
     assert len(run.turns) == run.final_observation["max_turns"]
     assert all(turn.status == "completed" for turn in run.turns)
+    system = run.turns[0].messages[0]["content"]
+    rules = GuildManagerTools.from_data_dir(_data_dir()).definition.scoring
+    total_waves = len(range(rules.rank_min_diff, rules.rank_max_diff + 1, rules.rank_step)) * rules.rank_waves
+    assert f"难度按档逐步提高的{total_waves}波敌人" in system
+    assert f"每波刷新{run.final_observation['scoring']['wave_size']}名敌人" in system
+    assert "每名角色和敌人每波至多参战一次" in system
+    assert "未配对的敌人不记分" in system
+    assert "按难度加权汇总为rank_score" in system
 
 
 def test_illegal_action_error_is_returned_to_model_before_recovery() -> None:
@@ -380,7 +389,8 @@ def test_turn_prompt_includes_compact_skill_summaries() -> None:
     prompt = build_turn_prompt(observation)
 
     assert "上一回合：无，这是本局第一个回合。" in prompt
-    assert "备忘录：无。" in prompt
+    assert "备忘录（模型自行维护，局内持续保留）：\n已用 0/4000 字符。\n无有效备忘。" in prompt
+    assert "已购买升级：无" in prompt.splitlines()
     assert "本回合概览：" in prompt
     assert "可制作配方" in prompt
     assert "可购买升级" in prompt
@@ -405,6 +415,33 @@ def test_turn_prompt_includes_compact_skill_summaries() -> None:
     assert "回复机制：" not in prompt
 
 
+def test_turn_prompt_shows_purchased_upgrade_names_without_memo() -> None:
+    tools = GuildManagerTools.from_data_dir(_data_dir())
+    session_id = tools.start_session("purchased-upgrades-prompt")["session_id"]
+    harness = TurnToolHarness(tools, session_id, max_tool_calls=3)
+    assert harness.call_tool("purchase_upgrade", {"upgrade_id": 3})["ok"]
+    assert harness.call_tool("purchase_upgrade", {"upgrade_id": 1})["ok"]
+    assert harness.call_tool("end_turn", {"hunts": []})["ok"]
+
+    observation = tools.get_observation(session_id)["observation"]
+    prompt = build_turn_prompt(observation)
+
+    assert "已购买升级：训练场、野战医疗" in prompt.splitlines()
+    assert "备忘录（模型自行维护，局内持续保留）：\n已用 0/4000 字符。\n无有效备忘。" in prompt
+
+
+def test_turn_prompt_labels_memo_origin_and_last_update_and_preserves_content() -> None:
+    tools = GuildManagerTools.from_data_dir(_data_dir())
+    observation = tools.start_session("memo-origin-prompt")["observation"]
+    memo = Memo("长期计划：\n- 查看招募。\n- 保留当前装备。", 1)
+
+    prompt = build_turn_prompt({**observation, "turn": 3}, memo=memo)
+
+    assert f"备忘录（模型自行维护，局内持续保留）：最后修改于 T1。\n已用 {len(memo.content)}/4000 字符。\n{memo.content}" in prompt
+    assert prompt.index("备忘录（模型自行维护，局内持续保留）：") < prompt.index("当前回合：")
+    assert "上回合由模型" not in prompt
+
+
 def test_system_prompt_includes_static_rules() -> None:
     tools = GuildManagerTools.from_data_dir(_data_dir())
     observation = tools.start_session("system-prompt")["observation"]
@@ -420,23 +457,27 @@ def test_system_prompt_includes_static_rules() -> None:
     assert "你正在进行 Guild Manager Bench。" in prompt
     assert "目标：测试目标。" in prompt
     assert "回合流程：" in prompt
-    assert "战斗提示：" in prompt
-    assert "战斗机制：SPD 决定出手频率" in prompt
-    assert "普通攻击伤害 = max(1, ATK - DEF)" in prompt
-    assert "技能相关：" in prompt
-    assert "回复机制：" in prompt
+    assert "战斗形式：" in prompt
+    assert "速度（SPD）影响出手频率，不只是先后手" in prompt
+    assert "普攻伤害为 max(1, 攻击－防御)" in prompt
+    assert "技能选择：" in prompt
+    assert "回合末恢复公式" in prompt
     assert "HP回复 = " in prompt
     assert "MP回复 = " in prompt
     assert "刷新机制：" in prompt
-    assert "每回合最多允许 7 次非 end_turn 工具调用" in prompt
-    assert "preview_battle 最多 5 次/回合" in prompt
-    assert "调用工具使用的所有对象 id 都使用列表左侧的数字 id" in prompt
-    assert "工具会返回 成功/失败、预算 和结果摘要" in prompt
+    assert "每回合最多允许 7 次收费工具调用" in prompt
+    assert "end_turn与execute_plan不扣预算" in prompt
+    assert "提交时剩余预算必须不少于方案步数" in prompt
+    assert "preview_hunts 最多 5 套方案/回合，每套最多6个对位" in prompt
+    assert "使用列表左侧的数字 id" in prompt
+    assert "技能配置使用技能字符串 ID" in prompt
+    assert "战斗日志使用结果中的 battle_id" in prompt
+    assert "每次调用均返回执行状态（成功/失败）、剩余预算及结果摘要" in prompt
 
     # Dynamic content should NOT be in system prompt
     assert "当前回合" not in prompt
     assert "本回合概览" not in prompt
-    assert "备忘录" not in prompt
+    assert "备忘录最多4000字符" in prompt
     assert "上一回合" not in prompt
     assert "现在是终局阶段" not in prompt
     assert "终局阶段规则" not in prompt
@@ -475,6 +516,7 @@ def test_run_llm_turn_adds_endgame_system_prompt_only_after_start_turn() -> None
     ]
 
     assert early_system_messages == ["基础系统提示"]
+    assert "现在是终局阶段" not in early_trace.prompt
 
     endgame_trace = run_llm_turn(
         agent,
@@ -489,9 +531,9 @@ def test_run_llm_turn_adds_endgame_system_prompt_only_after_start_turn() -> None
         if message.get("role") == "system"
     ]
 
-    assert endgame_system_messages[0] == "基础系统提示"
-    assert "现在是终局阶段：当前回合 2/" in endgame_system_messages[1]
-    assert "preview_team_power" in endgame_system_messages[1]
+    assert endgame_system_messages == ["基础系统提示"]
+    assert "现在是终局阶段：当前回合 2/" in endgame_trace.prompt
+    assert "preview_team_power" in endgame_trace.prompt
 
 
 def test_turn_prompt_only_shows_endgame_warning_after_start_turn() -> None:
@@ -577,20 +619,20 @@ def test_skill_summary_formats_extended_conditions_and_effects() -> None:
         ]
     )
 
-    assert "触发条件：同时满足（自身MP不低于50%；行动序号不超过1）" in text
+    assert "触发条件：同时满足（自身MP不低于50%；双方累计行动序号不超过1）" in text
     assert "触发后替代普通攻击" in text
     assert "为自身恢复25%最大HP" in text
     assert "为自身恢复3点MP" in text
-    assert "在普通攻击伤害上额外+4" in text
+    assert "造成一段“普通攻击伤害＋4”的伤害" in text
     assert "造成5点无视防御伤害" in text
     assert "造成攻击力的50%作为无视防御伤害" in text
     assert "自身受到2点伤害" in text
-    assert "对目标施加状态：灼伤（负面状态，持续2次行动" in text
+    assert "对目标施加状态：灼伤（负面状态，持续状态持有者的2次行动" in text
     assert "状态持有者每次行动开始受到3点无视防御伤害" in text
     assert "优先级" not in text
 
 
-def test_memo_tool_content_appears_in_next_turn_prompt() -> None:
+def test_memo_tool_content_persists_in_all_later_turn_prompts_without_rewriting() -> None:
     memo_text = "下回合优先把经验给先锋。"
     agent = RecordingSequenceAgent(
         (
@@ -617,8 +659,42 @@ def test_memo_tool_content_appears_in_next_turn_prompt() -> None:
         for prompt in agent.prompts
         if "当前回合：1/" in prompt
     )
+    assert all(
+        f"备忘录（模型自行维护，局内持续保留）：最后修改于 T1。\n已用 {len(memo_text)}/4000 字符。\n{memo_text}" in turn.prompt
+        for turn in run.turns[1:]
+    )
+    assert sum(call.name == "write_memo" for turn in run.turns for call in turn.tool_calls) == 1
     assert run.turns[0].tool_calls[0].name == "write_memo"
     assert run.turns[0].messages[3]["content"].startswith("成功 write_memo")
+
+
+def test_memo_overwrite_and_clear_are_visible_in_subsequent_turns() -> None:
+    def end_turn(*calls: LlmToolCall) -> LlmAgentResponse:
+        return LlmAgentResponse(tool_calls=(*calls, LlmToolCall("end_turn", {"hunts": []})))
+
+    agent = SequenceAgent((
+        end_turn(LlmToolCall("write_memo", {"content": "旧长期计划"})),
+        end_turn(),
+        end_turn(LlmToolCall("write_memo", {"content": "新长期计划"})),
+        end_turn(),
+        end_turn(LlmToolCall("write_memo", {"content": ""})),
+        end_turn(),
+    ))
+    run = run_llm_game(agent, data_dir=_data_dir(), config=LlmRunConfig(archive_dir=None))
+    assert run.status == "completed"
+    for turn in run.turns[1:3]:
+        assert "旧长期计划" in turn.prompt
+        assert "最后修改于 T1。" in turn.prompt
+    for turn in run.turns[3:5]:
+        assert "新长期计划" in turn.prompt
+        assert "旧长期计划" not in turn.prompt
+        assert "最后修改于 T3。" in turn.prompt
+    for turn in run.turns[5:]:
+        assert "长期计划" not in turn.prompt
+        assert "最后修改于 T5。\n已用 0/4000 字符。\n无有效备忘。" in turn.prompt
+    result_text = run.turns[4].messages[3]["content"]
+    assert "已清空备忘" in result_text
+    assert "自动消失" not in result_text
 
 
 def test_preview_battle_tool_returns_compact_model_visible_text() -> None:
@@ -638,11 +714,8 @@ def test_preview_battle_tool_returns_compact_model_visible_text() -> None:
             LlmAgentResponse(
                 tool_calls=(
                     LlmToolCall(
-                        "preview_battle",
-                        {
-                            "adventurer_id": adventurer_id,
-                            "monster_id": monster_id,
-                        },
+                        "preview_hunts",
+                        {"hunts": [{"adventurer_id": adventurer_id, "monster_id": monster_id}]},
                     ),
                 )
             ),
@@ -656,11 +729,11 @@ def test_preview_battle_tool_returns_compact_model_visible_text() -> None:
     tool_message = next(
         message
         for message in trace.messages
-        if message.get("role") == "tool" and message.get("name") == "preview_battle"
+        if message.get("role") == "tool" and message.get("name") == "preview_hunts"
     )
-    assert tool_message["content"].startswith("成功 preview_battle")
-    assert "资源:" in tool_message["content"]
-    assert "战斗:" in tool_message["content"]
+    assert tool_message["content"].startswith("成功 preview_hunts")
+    assert "总收益" in tool_message["content"]
+    assert "回合末恢复后" in tool_message["content"]
     assert "预算: 已用 1/" in tool_message["content"]
     assert not tool_message["content"].lstrip().startswith("{")
 

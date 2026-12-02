@@ -12,6 +12,9 @@ htmlcov/
 build/
 dist/
 
+# Frontend dependencies
+node_modules/
+
 # Virtual environments
 .venv/
 venv/
@@ -44,6 +47,7 @@ CLAUDE.MD
 # Leaderboard data (users drop replay.json here)
 web/leaderboard/data/
 web/leaderboard/.build_cache.json
+web/leaderboard/.selection_cache.json
 
 # Simulation scripts
 sim_*.py
@@ -54,4 +58,7 @@ sim_*.py
 # Local presentation artifacts
 llm_bench_presentation.html
 presentation/
+
+# High-resolution art masters, generation history and delivery archives
+/output/imagegen/
 
