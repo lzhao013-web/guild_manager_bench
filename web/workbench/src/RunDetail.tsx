@@ -404,8 +404,7 @@ export function RunDetail({
                             <p className="field-help">
                                 提供用量字段的响应 {job.usage.reported} /{" "}
                                 {job.usage.responses}
-                                。缺失用量不按零处理。重试通知不包含 provider
-                                内部的 HTTP 重试。
+                                。缺失用量不按零处理。
                             </p>
                         </section>
                     </>

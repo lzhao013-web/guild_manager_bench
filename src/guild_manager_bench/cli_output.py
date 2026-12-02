@@ -303,8 +303,13 @@ class RunReporter:
             reason = event["reason"]
             self.retries[reason] += 1
             count = f" {event['retry_count']}/{event['total_allowed']}" if kind == "turn_retry" else ""
-            self._print(self._text(f"重试{count} · {_FAILURES.get(reason, reason)}", "yellow"))
-            self._stage("正在准备重试")
+            if event.get("scope") == "model_request":
+                self.stream_tail = ""
+                self._print(self._text(event["message"], "yellow"))
+                self._stage("正在等待模型重试")
+            else:
+                self._print(self._text(f"重试{count} · {_FAILURES.get(reason, reason)}", "yellow"))
+                self._stage("正在准备重试")
         elif kind == "checkpoint_started":
             self.checkpoint_phase = (self.phase, self.phase_started)
             self._stage("正在写入存档")
@@ -648,7 +653,7 @@ class RunReporter:
             ("输入 Token", token_text("input_tokens", "input")),
             ("输出 Token", token_text("output_tokens", "output")),
             ("工具调用", f"{tools['total']} 次 / 成功 {tools['successful']} / 失败 {tools['failed']}"),
-            ("本次重试通知", f"{sum(self.retries.values())} 次（不含 provider 内部 HTTP 重试）"),
+            ("本次重试通知", f"{sum(self.retries.values())} 次"),
         ]
         for key, label in (("read_tokens", "缓存读取 Token"), ("created_tokens", "缓存创建 Token")):
             if key in report["cache_usage"]:

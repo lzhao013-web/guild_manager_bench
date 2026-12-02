@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import json
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Literal, Mapping, Sequence
 from urllib.parse import quote
 
+from guild_manager_bench.bench.llm.model_http import RequestFailure, json_transport, post, retry_model_request
 from guild_manager_bench.bench.llm.openai_compat import (
     EnvFile,
     EventSink,
@@ -110,7 +109,7 @@ class GoogleGenerateContentAgent:
     ) -> None:
         self.config = config
         self._session_id = config.session_id
-        self._transport = transport or _urllib_transport
+        self._transport = transport or json_transport
         self._stream_transport = stream_transport or _urllib_stream_transport
 
     def bind_session(self, session_id: str) -> None:
@@ -145,11 +144,13 @@ class GoogleGenerateContentAgent:
             extra_body=extra_body,
         ))
 
+    @retry_model_request(GoogleGenerateContentError)
     def respond(
         self,
         *,
         messages: Sequence[Mapping[str, Any]],
         tools: Sequence[Mapping[str, Any]],
+        event_sink: EventSink | None = None,
     ) -> LlmAgentResponse:
         response = self._transport(
             self._generate_url(streaming=False), self._headers(streaming=False),
@@ -166,6 +167,7 @@ class GoogleGenerateContentAgent:
             usage=_normalize_usage(response.get("usageMetadata", {})), raw=dict(response),
         )
 
+    @retry_model_request(GoogleGenerateContentError)
     def respond_stream(
         self,
         *,
@@ -214,9 +216,11 @@ class GoogleGenerateContentAgent:
                 calls.append(call)
 
         if not has_candidate:
+            if not chunk_count:
+                raise RequestFailure("generate content stream has no candidates", "响应中途断开")
             raise GoogleGenerateContentError("generate content stream has no candidates")
         if finish_reason is None:
-            raise GoogleGenerateContentError("generate content stream ended without finishReason")
+            raise RequestFailure("generate content stream ended without finishReason", "响应中途断开")
         text = "".join(text_parts)
         reasoning = "".join(reasoning_parts) if reasoning_parts else None
         usage = _normalize_usage(native_usage)
@@ -340,7 +344,7 @@ def _to_google_contents(
 
 def _first_candidate(response: Mapping[str, Any]) -> Mapping[str, Any] | None:
     if "error" in response:
-        raise GoogleGenerateContentError(f"Gemini API error: {response['error']}")
+        raise RequestFailure.from_provider(response["error"])
     feedback = response.get("promptFeedback", {})
     if isinstance(feedback, Mapping) and feedback.get("blockReason"):
         raise GoogleGenerateContentError(f"Gemini prompt blocked: {feedback['blockReason']}")
@@ -421,37 +425,18 @@ def _decode_payload(data: str) -> Mapping[str, Any]:
     return payload
 
 
-def _urllib_transport(
-    url: str, headers: Mapping[str, str], body: Mapping[str, Any], timeout: float,
-) -> Mapping[str, Any]:
-    request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=dict(headers), method="POST")
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return _decode_payload(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise GoogleGenerateContentError(f"HTTP {exc.code}: {detail}") from exc
-    except urllib.error.URLError as exc:
-        raise GoogleGenerateContentError(str(exc)) from exc
-
-
 def _urllib_stream_transport(
     url: str, headers: Mapping[str, str], body: Mapping[str, Any], timeout: float,
 ) -> Iterable[Mapping[str, Any]]:
-    request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=dict(headers), method="POST")
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            data_lines: list[str] = []
-            for raw_line in response:
-                line = raw_line.decode("utf-8").rstrip("\r\n")
-                if not line:
-                    if data_lines:
-                        yield _decode_payload("\n".join(data_lines))
-                        data_lines.clear()
-                elif line.startswith("data:"):
-                    data_lines.append(line[5:].removeprefix(" "))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise GoogleGenerateContentError(f"HTTP {exc.code}: {detail}") from exc
-    except urllib.error.URLError as exc:
-        raise GoogleGenerateContentError(str(exc)) from exc
+    with post(url, headers, body, timeout) as response:
+        data_lines: list[str] = []
+        for raw_line in response:
+            line = raw_line.decode("utf-8").rstrip("\r\n")
+            if not line:
+                if data_lines:
+                    yield _decode_payload("\n".join(data_lines))
+                    data_lines.clear()
+            elif line.startswith("data:"):
+                data_lines.append(line[5:].removeprefix(" "))
+        if data_lines:
+            raise RequestFailure("stream ended within an SSE event", "响应中途断开")

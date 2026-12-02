@@ -4,10 +4,10 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
+from guild_manager_bench.bench.llm.model_http import RequestFailure, json_transport, retry_model_request
 from guild_manager_bench.bench.llm.openai_compat import (
     EnvFile,
     EventSink,
-    OpenAICompatibleError,
     StreamTransport,
     Transport,
     _emit,
@@ -15,7 +15,6 @@ from guild_manager_bench.bench.llm.openai_compat import (
     _optional_str,
     _parse_arguments,
     _urllib_stream_transport,
-    _urllib_transport,
     load_dotenv_values,
 )
 from guild_manager_bench.bench.llm.runner import LlmAgentResponse, LlmToolCall
@@ -163,8 +162,8 @@ class OpenAIResponsesAgent:
     ) -> None:
         self.config = config
         self._session_id = config.session_id
-        self._transport = transport or _responses_urllib_transport
-        self._stream_transport = stream_transport or _responses_urllib_stream_transport
+        self._transport = transport or json_transport
+        self._stream_transport = stream_transport or _urllib_stream_transport
 
     def bind_session(self, session_id: str) -> None:
         """绑定游戏会话 id，使同一局（含 --resume 续跑）复用同一路由会话。"""
@@ -212,11 +211,13 @@ class OpenAIResponsesAgent:
             )
         )
 
+    @retry_model_request(OpenAIResponsesError)
     def respond(
         self,
         *,
         messages: Sequence[Mapping[str, Any]],
         tools: Sequence[Mapping[str, Any]],
+        event_sink: EventSink | None = None,
     ) -> LlmAgentResponse:
         response = self._transport(
             self._responses_url(),
@@ -226,6 +227,7 @@ class OpenAIResponsesAgent:
         )
         return _parse_responses_response(response)
 
+    @retry_model_request(OpenAIResponsesError)
     def respond_stream(
         self,
         *,
@@ -251,12 +253,14 @@ class OpenAIResponsesAgent:
             chunk_count += 1
             event_type = event.get("type")
             if event_type == "error":
-                error = event.get("error")
-                raise OpenAIResponsesError(_error_message(error))
+                raise RequestFailure.from_provider(event.get("error") or event)
             if event_type in {"response.failed", "response.incomplete"}:
                 response = event.get("response")
                 if event_type == "response.failed":
-                    raise OpenAIResponsesError(_response_failure_message(response))
+                    if isinstance(response, Mapping) and response.get("error"):
+                        raise RequestFailure.from_provider(response["error"])
+                    details = response.get("incomplete_details") if isinstance(response, Mapping) else None
+                    raise OpenAIResponsesError(str(details or "Responses API request failed"))
                 if isinstance(response, Mapping):
                     completed_response = response
             elif event_type in {"response.output_text.delta", "response.refusal.delta"}:
@@ -486,6 +490,8 @@ def _to_responses_tool(schema: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _parse_responses_response(response: Mapping[str, Any]) -> LlmAgentResponse:
+    if response.get("error") is not None:
+        raise RequestFailure.from_provider(response["error"])
     output = response.get("output")
     if output is None:
         output = []
@@ -569,46 +575,3 @@ def _capture_output_item(
     if data.get("type") == "function_call":
         if replace or index not in function_parts:
             function_parts[index] = data
-
-
-def _responses_urllib_transport(
-    url: str,
-    headers: Mapping[str, str],
-    body: Mapping[str, Any],
-    timeout: float,
-) -> Mapping[str, Any]:
-    try:
-        return _urllib_transport(url, headers, body, timeout)
-    except OpenAICompatibleError as exc:
-        raise OpenAIResponsesError(str(exc)) from exc
-
-
-def _responses_urllib_stream_transport(
-    url: str,
-    headers: Mapping[str, str],
-    body: Mapping[str, Any],
-    timeout: float,
-):
-    try:
-        yield from _urllib_stream_transport(url, headers, body, timeout)
-    except OpenAICompatibleError as exc:
-        raise OpenAIResponsesError(str(exc)) from exc
-
-
-def _error_message(error: Any) -> str:
-    if isinstance(error, Mapping):
-        message = error.get("message")
-        if isinstance(message, str) and message:
-            return message
-    return str(error or "Responses API stream error")
-
-
-def _response_failure_message(response: Any) -> str:
-    if isinstance(response, Mapping):
-        error = response.get("error")
-        if error:
-            return _error_message(error)
-        details = response.get("incomplete_details")
-        if details:
-            return str(details)
-    return "Responses API request failed"

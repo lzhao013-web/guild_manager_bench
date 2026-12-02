@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import json
 import os
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
+from guild_manager_bench.bench.llm.model_http import RequestFailure, json_transport, post, retry_model_request
 from guild_manager_bench.bench.llm.openai_compat import (
     EventSink,
     StreamTransport,
@@ -184,7 +183,7 @@ class AnthropicMessagesAgent:
     ) -> None:
         self.config = config
         self._session_id = config.session_id
-        self._transport = transport or _urllib_transport
+        self._transport = transport or json_transport
         self._stream_transport = stream_transport or _urllib_stream_transport
 
     def bind_session(self, session_id: str) -> None:
@@ -234,11 +233,14 @@ class AnthropicMessagesAgent:
                 extra_body=extra_body,
             )
         )
+
+    @retry_model_request(AnthropicMessagesError)
     def respond(
         self,
         *,
         messages: Sequence[Mapping[str, Any]],
         tools: Sequence[Mapping[str, Any]],
+        event_sink: EventSink | None = None,
     ) -> LlmAgentResponse:
         """调用 Messages 接口并解析 tool_use blocks。"""
 
@@ -251,6 +253,7 @@ class AnthropicMessagesAgent:
         )
         return _parse_messages_response(response)
 
+    @retry_model_request(AnthropicMessagesError)
     def respond_stream(
         self,
         *,
@@ -280,6 +283,8 @@ class AnthropicMessagesAgent:
             chunk_count += 1
             event_type = event.get("type")
 
+            if event_type == "error":
+                raise RequestFailure.from_provider(event.get("error") or event)
             if event_type == "message_start":
                 msg = event.get("message", {})
                 msg_usage = msg.get("usage")
@@ -593,6 +598,8 @@ def _to_anthropic_messages(
 def _parse_messages_response(response: Mapping[str, Any]) -> LlmAgentResponse:
     """解析 Anthropic Messages 非流式响应。"""
 
+    if response.get("error") is not None:
+        raise RequestFailure.from_provider(response["error"])
     content = response.get("content")
     if not isinstance(content, list):
         raise AnthropicMessagesError("response content must be an array")
@@ -650,69 +657,25 @@ def _parse_messages_response(response: Mapping[str, Any]) -> LlmAgentResponse:
 # ---------------------------------------------------------------------------
 
 
-def _urllib_transport(
-    url: str,
-    headers: Mapping[str, str],
-    body: Mapping[str, Any],
-    timeout: float,
-) -> Mapping[str, Any]:
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode("utf-8"),
-        headers=dict(headers),
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            payload = response.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise AnthropicMessagesError(f"HTTP {exc.code}: {detail}") from exc
-    except urllib.error.URLError as exc:
-        raise AnthropicMessagesError(str(exc)) from exc
-
-    try:
-        data = json.loads(payload)
-    except json.JSONDecodeError as exc:
-        raise AnthropicMessagesError("response was not valid JSON") from exc
-    if not isinstance(data, Mapping):
-        raise AnthropicMessagesError("response JSON must be an object")
-    return data
-
-
 def _urllib_stream_transport(
     url: str,
     headers: Mapping[str, str],
     body: Mapping[str, Any],
     timeout: float,
 ) -> Iterable[Mapping[str, Any]]:
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode("utf-8"),
-        headers=dict(headers),
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            for raw_line in response:
-                line = raw_line.decode("utf-8", errors="replace").strip()
-                if not line or line.startswith(":") or line.startswith("event:"):
-                    continue
-                if not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                try:
-                    payload = json.loads(data)
-                except json.JSONDecodeError as exc:
-                    raise AnthropicMessagesError(
-                        "stream chunk was not valid JSON"
-                    ) from exc
-                if isinstance(payload, Mapping):
-                    yield payload
-                    if payload.get("type") == "message_stop":
-                        break
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise AnthropicMessagesError(f"HTTP {exc.code}: {detail}") from exc
-    except urllib.error.URLError as exc:
-        raise AnthropicMessagesError(str(exc)) from exc
+    with post(url, headers, body, timeout) as response:
+        for raw_line in response:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line.startswith("data:"):
+                continue
+            try:
+                payload = json.loads(line[5:].strip())
+            except json.JSONDecodeError as exc:
+                if not raw_line.endswith(b"\n"):
+                    raise RequestFailure("stream ended within a JSON event", "响应中途断开") from exc
+                raise AnthropicMessagesError("stream chunk was not valid JSON") from exc
+            if isinstance(payload, Mapping):
+                yield payload
+                if payload.get("type") == "message_stop":
+                    return
+    raise RequestFailure("stream ended without message_stop", "响应中途断开")

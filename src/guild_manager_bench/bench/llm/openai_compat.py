@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import json
 import os
-import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+from guild_manager_bench.bench.llm.model_http import RequestFailure, json_transport, post, retry_model_request
 from guild_manager_bench.bench.llm.runner import LlmAgentResponse, LlmToolCall
 from guild_manager_bench.bench.llm.session import (
     new_session_id,
@@ -19,30 +17,6 @@ from guild_manager_bench.bench.llm.session import (
 
 class OpenAICompatibleError(RuntimeError):
     """OpenAI-compatible API 调用失败。"""
-
-
-_RETRYABLE_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
-_RETRYABLE_NETWORK_ERRORS = (urllib.error.URLError, ConnectionError, TimeoutError)
-_MAX_API_RETRIES = 2
-
-
-def _urlopen_with_retry(
-    request: urllib.request.Request,
-    timeout: float,
-    max_retries: int = _MAX_API_RETRIES,
-):
-    """打开 URL，对瞬时 HTTP 或连接错误自动重试 (最多 max_retries 次)。"""
-    for attempt in range(max_retries + 1):
-        try:
-            return urllib.request.urlopen(request, timeout=timeout)
-        except urllib.error.HTTPError as exc:
-            if exc.code not in _RETRYABLE_HTTP_CODES or attempt >= max_retries:
-                raise
-            time.sleep(2 ** attempt)
-        except _RETRYABLE_NETWORK_ERRORS:
-            if attempt >= max_retries:
-                raise
-            time.sleep(2 ** attempt)
 
 
 Transport = Callable[[str, Mapping[str, str], Mapping[str, Any], float], Mapping[str, Any]]
@@ -255,7 +229,7 @@ class OpenAIChatCompletionsAgent:
     ) -> None:
         self.config = config
         self._session_id = config.session_id
-        self._transport = transport or _urllib_transport
+        self._transport = transport or json_transport
         self._stream_transport = stream_transport or _urllib_stream_transport
 
     def bind_session(self, session_id: str) -> None:
@@ -302,11 +276,13 @@ class OpenAIChatCompletionsAgent:
             )
         )
 
+    @retry_model_request(OpenAICompatibleError)
     def respond(
         self,
         *,
         messages: Sequence[Mapping[str, Any]],
         tools: Sequence[Mapping[str, Any]],
+        event_sink: EventSink | None = None,
     ) -> LlmAgentResponse:
         """调用 Chat Completions 接口并解析 tool calls。"""
 
@@ -319,6 +295,7 @@ class OpenAIChatCompletionsAgent:
         )
         return _parse_chat_completion_response(response)
 
+    @retry_model_request(OpenAICompatibleError)
     def respond_stream(
         self,
         *,
@@ -347,6 +324,8 @@ class OpenAIChatCompletionsAgent:
             self.config.timeout,
         ):
             chunk_count += 1
+            if chunk.get("error") is not None:
+                raise RequestFailure.from_provider(chunk["error"])
             chunk_usage = _usage_from_response(chunk)
             if chunk_usage:
                 usage = chunk_usage
@@ -554,6 +533,8 @@ def _to_openai_tool_call(call: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _parse_chat_completion_response(response: Mapping[str, Any]) -> LlmAgentResponse:
+    if response.get("error") is not None:
+        raise RequestFailure.from_provider(response["error"])
     choices = response.get("choices")
     if not isinstance(choices, list) or not choices:
         raise OpenAICompatibleError("chat completion response has no choices")
@@ -654,68 +635,30 @@ def _emit(event_sink: EventSink | None, event_type: str, **payload: Any) -> None
     event_sink({"type": event_type, **payload})
 
 
-def _urllib_transport(
-    url: str,
-    headers: Mapping[str, str],
-    body: Mapping[str, Any],
-    timeout: float,
-) -> Mapping[str, Any]:
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode("utf-8"),
-        headers=dict(headers),
-        method="POST",
-    )
-    try:
-        with _urlopen_with_retry(request, timeout) as response:
-            payload = response.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise OpenAICompatibleError(f"HTTP {exc.code}: {detail}") from exc
-    except _RETRYABLE_NETWORK_ERRORS as exc:
-        raise OpenAICompatibleError(str(exc)) from exc
-
-    try:
-        data = json.loads(payload)
-    except json.JSONDecodeError as exc:
-        raise OpenAICompatibleError("response was not valid JSON") from exc
-    if not isinstance(data, Mapping):
-        raise OpenAICompatibleError("response JSON must be an object")
-    return data
-
-
 def _urllib_stream_transport(
     url: str,
     headers: Mapping[str, str],
     body: Mapping[str, Any],
     timeout: float,
 ) -> Iterable[Mapping[str, Any]]:
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode("utf-8"),
-        headers=dict(headers),
-        method="POST",
-    )
-    try:
-        with _urlopen_with_retry(request, timeout) as response:
-            for raw_line in response:
-                line = raw_line.decode("utf-8", errors="replace").strip()
-                if not line or line.startswith(":"):
-                    continue
-                if line.startswith("data:"):
-                    data = line[5:].strip()
-                else:
-                    continue
-                if data == "[DONE]":
-                    break
-                try:
-                    payload = json.loads(data)
-                except json.JSONDecodeError as exc:
-                    raise OpenAICompatibleError("stream chunk was not valid JSON") from exc
-                if isinstance(payload, Mapping):
-                    yield payload
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise OpenAICompatibleError(f"HTTP {exc.code}: {detail}") from exc
-    except _RETRYABLE_NETWORK_ERRORS as exc:
-        raise OpenAICompatibleError(str(exc)) from exc
+    completed = False
+    with post(url, headers, body, timeout) as response:
+        for raw_line in response:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                return
+            try:
+                payload = json.loads(data)
+            except json.JSONDecodeError as exc:
+                if not raw_line.endswith(b"\n"):
+                    raise RequestFailure("stream ended within a JSON event", "响应中途断开") from exc
+                raise RequestFailure("stream chunk was not valid JSON") from exc
+            if isinstance(payload, Mapping):
+                completed |= (_finish_reason_from_chunk(payload) is not None or
+                              payload.get("type") in {"response.completed", "response.incomplete"})
+                yield payload
+    if not completed:
+        raise RequestFailure("stream ended without a completion event", "响应中途断开")

@@ -113,7 +113,8 @@ export function watchFrames(records: WatchRecord[], initialScore: number | null 
         if (!isWatchEvent(e)) continue;
         const title = e.type === "tool_call" ? `执行：${TOOLS[e.name] || e.name}`
             : e.type === "tool_result" ? (TOOLS[e.name] || e.name) : TITLES[e.type];
-        const summary = e.result?.error || e.result?.event?.summary || e.reason || e.error || e.failure_reason ||
+        const summary = (e.type === "retry" && e.scope === "model_request" && e.message) ||
+            e.result?.error || e.result?.event?.summary || e.reason || e.error || e.failure_reason ||
             (e.type === "tool_result" ? String(e.content || "").split("\n")[0].slice(0, 240) : "");
         frames.push({ cursor: record.cursor, record, observation, before, score, title, summary,
             rank_contributions: contributions,

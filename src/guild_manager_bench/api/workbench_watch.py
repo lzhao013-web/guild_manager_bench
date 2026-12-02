@@ -167,7 +167,7 @@ class WatchJournal:
                     event = {"type": kind, "failure_reason": event["run"].get("failure_reason"), "score": event["run"].get("score")}
                 else:
                     event = {k: v for k, v in event.items() if k not in {"raw", "config", "data"}}
-                    if kind == "model_response":
+                    if kind == "model_response" or (kind == "retry" and event.get("scope") == "model_request"):
                         deltas = {}
                 records.append({**record, "event": event} if kind not in {"model_delta", "model_reasoning_delta"} else record)
         self._pages[key] = (end, records)

@@ -158,9 +158,9 @@ def _run(args: argparse.Namespace) -> None:
                     reasoning_effort=args.reasoning_effort, timeout=args.timeout,
                 )
 
-            # 在实例上遮蔽流式方法，保持 provider 的非流式实现不变。
+            # 非流式请求也通过 runner 的事件入口报告网络重试。
             if args.no_stream:
-                agent.respond_stream = None
+                agent.respond_stream = agent.respond
             reporter.configure(agent.config, streaming=not args.no_stream)
             data = resolve_data_source(args.data_dir, args.preset)
             config = LlmRunConfig(

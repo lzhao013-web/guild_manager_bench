@@ -91,6 +91,12 @@ def main() -> int:
             full_runtime().ProcessPoolExecutor = _scoring_pool
             frozen_metrics.ProcessPoolExecutor = _scoring_pool
         agent = _debug_agent(payload)
+
+        def wait_before_retry(seconds: float) -> None:
+            if stop.wait(seconds):
+                raise StopRequested("用户请求停止运行")
+
+        agent.wait_before_retry = wait_before_retry
         fields = ("objective", "max_tool_calls_per_turn", "max_empty_responses", "max_end_turn_attempts",
                   "max_model_steps_per_turn", "max_turn_retries", "game_seed", "scoring_seed")
         config = LlmRunConfig(**{key: payload[key] for key in fields if key in payload}, archive_dir=request["archive_root"])

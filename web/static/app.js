@@ -2036,6 +2036,10 @@ function handleLlmEvent(event) {
       state.llm.openToolTrace.delete(toolId);
     }
   } else if (event.type === "retry") {
+    if (event.scope === "model_request" && state.llm.currentModelEntry) {
+      state.llm.currentModelEntry.text = "";
+      state.llm.currentModelEntry.reasoningText = "";
+    }
     state.llm.transcript.push({ kind: "retry", reason: event.reason, text: event.message });
   } else if (event.type === "turn_completed") {
     const timingUsage = aggregateTranscriptTiming();

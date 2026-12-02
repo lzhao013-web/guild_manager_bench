@@ -258,6 +258,10 @@ export function modelEntries(records: EventRecord[]): ModelEntry[] {
                 observedAt: record.at,
             };
             entries.push(current);
+        } else if (e.type === "retry" && e.scope === "model_request" && current) {
+            current.text = "";
+            current.reasoning = "";
+            current.observedAt = record.at;
         } else if (
             ["model_delta", "model_reasoning_delta", "model_response"].includes(
                 e.type,

@@ -43,6 +43,16 @@ def test_history_survives_more_than_600_deltas_and_loads_one_attempt(tmp_path):
         assert json.loads(stream.readline())["event"]["request"]["messages"] == ["large input"]
 
 
+def test_network_retry_separates_delta_groups_within_the_same_step(tmp_path):
+    path = tmp_path / "events.jsonl"
+    append(path, {"type": "model_request", "step": 1}, {"type": "model_delta", "text": "discarded"},
+           {"type": "retry", "scope": "model_request", "reason": "HTTP 503"},
+           {"type": "model_delta", "text": "fresh"}, {"type": "model_response", "text": "fresh"})
+    page = WatchJournal(path).read()
+    assert len(page["attempts"]) == 1
+    assert [r["event"].get("text") for r in page["records"]] == [None, "discarded", None, "fresh", "fresh"]
+
+
 def test_partial_line_restart_and_retry_are_separate_attempts(tmp_path):
     path = tmp_path / "events.jsonl"
     append(path, {"type": "turn_started", "turn": 3, "observation": {"gold": 10}},

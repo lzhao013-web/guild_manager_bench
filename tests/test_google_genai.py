@@ -318,7 +318,8 @@ def test_google_empty_max_tokens_response_can_be_retried_without_empty_model_con
     assert len(requests) == 2
 
 
-def test_google_truncated_stream_raises_instead_of_executing_partial_calls():
+def test_google_truncated_stream_raises_instead_of_executing_partial_calls(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda _: None)
     payload = {"candidates": [{"content": {"parts": [function_part("end_turn", {"hunts": []})]}}]}
     agent = GoogleGenerateContentAgent(
         GoogleGenerateContentConfig(model="m"), stream_transport=lambda *args: [payload],

@@ -103,7 +103,7 @@ def apply_event(job: dict[str, Any], event: dict[str, Any], now: str) -> None:
             job["tool_failures"] += 1
     elif kind in {"retry", "turn_retry"}:
         job["retries"] += 1
-        job["notice"] = event.get("reason", "")
+        job["notice"] = event["message"] if event.get("scope") == "model_request" else event.get("reason", "")
         set_phase(job, "retrying", now)
     elif kind == "scoring_started":
         set_phase(job, "scoring", now)

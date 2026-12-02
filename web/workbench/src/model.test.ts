@@ -64,6 +64,9 @@ describe("实验参数契约", () => {
 it("流式正文与完整响应不重复，推理只来自实际返回字段", () => {
     const events = [
         { type: "model_request", turn: 1, step: 1, request: { messages: [] } },
+        { type: "model_delta", text: "中断的旧正文" },
+        { type: "model_reasoning_delta", text: "中断的旧推理" },
+        { type: "retry", scope: "model_request", reason: "HTTP 503" },
         { type: "model_delta", text: "实际" },
         { type: "model_delta", text: "正文" },
         { type: "model_reasoning_delta", text: "接口提供的摘要" },
