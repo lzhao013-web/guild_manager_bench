@@ -50,6 +50,19 @@ uv run guild-manager serve-leaderboard
 
 构建结果写入 `web/leaderboard/leaderboard_data.json`，格式为 schema v3。可用 `--output` 指定其他输出文件。增量解析缓存为输出目录下的 `.selection_cache.json`，`--full-rebuild` 忽略缓存，但仍严格按清单收录。
 
+## 发布到 GitHub Pages
+
+[公开排行榜](https://lzhao013-web.github.io/guild_manager_bench/) 使用已提交的 `leaderboard_data.json`。更新榜单时，在有回放的本机运行上面的清单构建命令，把数据和清单一起提交。相关改动合入 `main` 后，`Deploy Leaderboard` 工作流发布静态页面和共享表格资源，不读取 `runs/`。原下载地址仍为 `./leaderboard_data.json`。
+
+要在合并前验证同一份发布包，在仓库根目录运行以下命令。输出目录 `dist/pages-preview/guild_manager_bench` 必须尚不存在。
+
+```powershell
+python scripts/package_leaderboard_pages.py dist/pages-preview/guild_manager_bench
+python -m http.server 8080 --bind 127.0.0.1 --directory dist/pages-preview
+```
+
+打开 <http://127.0.0.1:8080/guild_manager_bench/>，检查默认榜、历史榜切换、运行明细和数据下载。
+
 ## Advanced 明细
 
 - 运行标识使用存档目录名，不把所有 `replay.json` 都显示成“replay”。
