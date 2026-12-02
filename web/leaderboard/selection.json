@@ -315,7 +315,20 @@
           "published": "full_history.json"
         },
         {
+          "published": "history_20261123.json"
+        },
+        {
           "replay": "../../runs/llm/20261103-151620-239639_LongCat-2.5/replay.json"
+        }
+      ]
+    },
+    {
+      "preset": "manual",
+      "version": "history",
+      "label": "历史人工参考",
+      "sources": [
+        {
+          "published": "history_20261123.json"
         }
       ]
     }

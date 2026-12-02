@@ -1,6 +1,6 @@
 # 排行榜构建
 
-当前排行榜由 `web/leaderboard/selection.json` 决定收录范围。默认打开 advanced，full 历史数据放在另一张榜。
+当前排行榜由 `web/leaderboard/selection.json` 决定收录范围。默认打开 advanced。切换到 full 可查看历史模型成绩，切换到 manual 可查看历史人工参考。
 
 ```powershell
 uv run guild-manager build-leaderboard --selection web/leaderboard/selection.json
@@ -46,7 +46,7 @@ uv run guild-manager serve-leaderboard
 - 同一 session 只计一次；若多个来源包含同一 session，清单中靠后的来源优先。
 - 同一模型按记录的思考强度分组，未记录的强度不作推断。旧 full 的模型标签保持原样。
 - 删除清单条目只影响发布结果，不删除原始存档。输入不存在、未完成或 preset 放错时，构建失败并保留原输出。
-- 本次保留的 full 来源是 `full_history.json`，包含原榜97条 full 记录。不修改冻结 full 文件，不重新计算旧成绩。
+- `full_history.json` 保留冻结的 97 条 full 记录，LongCat-2.5 来自清单中的原始回放。`history_20261123.json` 从旧榜最后一次发布（`c198b5e`）保留另外 18 条 full 和 1 条 manual 的已发布明细。两类记录按 preset 分开收录，沿用原有段位积分。
 
 构建结果写入 `web/leaderboard/leaderboard_data.json`，格式为 schema v3。可用 `--output` 指定其他输出文件。增量解析缓存为输出目录下的 `.selection_cache.json`，`--full-rebuild` 忽略缓存，但仍严格按清单收录。
 
