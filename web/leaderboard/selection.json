@@ -11,85 +11,298 @@
       "label": "当前数据",
       "sources": [
         {
-          "replay": "../../runs/llm/20261030-151006-556527_deepseek-v4.1-flash_7a9c7c676ad4493ca12f7b56887fb792/replay.json"
+          "replay": "../../runs/llm/20261120-150615-932800_gpt-6.2-sol_1bf4902e6cae4ec2bbb03e734d64b530/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261030-151006-557491_deepseek-v4.1-flash_8d81124fce894fb69d9edc913b04928d/replay.json"
+          "replay": "../../runs/llm/20261125-105800-509191_gpt-6.2-sol_e02bf3efa2254d1f897fbf552c34e5b0/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261030-151006-569497_deepseek-v4.1-flash_f18bf667fbbb49258a7f2b378c0f14fa/replay.json"
+          "replay": "../../runs/llm/20261125-105800-510439_qwen4-max_1be4caeaa820402a8a0e603bc775011f/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261103-153152-094624_gpt-6.1-terra_d9c8bcfa2cc04ed9ada386683719dc8c/replay.json"
+          "replay": "../../runs/llm/20261125-105800-510750_deepseek-v4.1-flash_4caed19fb9c149808de3f2696c83a706/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261103-153152-094710_gpt-6.1-terra_abfb1882bb9447a99a01fe01faaeca4b/replay.json"
+          "replay": "../../runs/llm/20261125-105800-521949_k3.1-pro_ce6e8f69fa6b4557b593c00bdf366f54/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261103-153152-095296_gpt-6.1-terra_c7f2df11bc3145969764910a47c1035d/replay.json"
+          "replay": "../../runs/llm/20261125-105800-524270_minimax-m3.1-flash_23098df58f4f4b1abb6444131eaa7e1a/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261104-105819-045951_gpt-6-astra_7860b802eaf8403992b93d14764d04bc/replay.json"
+          "replay": "../../runs/llm/20261125-105800-526275_gpt-6.2-astra_393cf7480c8346eab7ffbd803eccf4ca/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261104-105819-046187_gpt-6-astra_6f1ab3323b3c46c4bc10bf5a56b01c7e/replay.json"
+          "replay": "../../runs/llm/20261125-142938-480885_qwen4-max_26e6e62ffe2145799f7dc900d0225003/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261104-105819-046448_gpt-6-astra_607019db664a4bfcb929ba1ae35ce070/replay.json"
+          "replay": "../../runs/llm/20261125-142938-485115_deepseek-v4.1-flash_b77dbe910db04d479d99bdfaa41dd585/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261104-105834-000192_k3.1-pro_01870fbac7404a4dafb5f83939a9f61e/replay.json"
+          "replay": "../../runs/llm/20261125-142938-485687_minimax-m3.1-flash_bc8f09a29b3a4a16897401fc617250f0/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261104-152557-037911_k3.1-pro_0038814c2084465aa655b0cde5bb8b22/replay.json"
+          "replay": "../../runs/llm/20261125-142938-513371_gpt-6.2-sol_9c671f231d1c4ae0aa84069690d62780/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261104-220521-934180_gpt-6-astra_06c8d93f311d4009a328cf9bbe988263/replay.json"
+          "replay": "../../runs/llm/20261125-142938-515356_gpt-6.2-astra_d04d9c79ab434bc4acc4fa7e20c7847d/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261104-220549-819031_gpt-6-astra_44c5966513e24a61bba1435bd1eb9d1c/replay.json"
+          "replay": "../../runs/llm/20261125-160826-415951_qwen-3-8-flash-next-crucible_527bb0b7447c40b482321bc58327d32f/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261104-220549-819453_gpt-6-astra_9926c62edb9146e898c2b0d525f2f7fe/replay.json"
+          "replay": "../../runs/llm/20261125-160907-216997_Ling-3.2-flash_2a5a97382c07494fa1441b5778bd2223/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261104-220617-690754_k3.1-pro_72e0dff0548b431688fb115df06ffaee/replay.json"
+          "replay": "../../runs/llm/20261126-095401-905364_deepseek-v4.1-flash_d6d717f30c89457cb74395a876968e6a/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261105-092429-477190_gpt-6-astra_e01853d7b6b6439199573379f26cc954/replay.json"
+          "replay": "../../runs/llm/20261126-095401-905601_Ling-3.2-flash_8a44758cf2ab42c491d013bd7da63727/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261105-092429-478734_gpt-6-astra_1a06911d8a2742d288886cfd808a0df2/replay.json"
+          "replay": "../../runs/llm/20261126-095401-912586_qwen-3-8-flash-next-crucible_de3165b7db984d228dca41d9c1386b2c/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261105-092429-484309_gpt-6-astra_8a85339f31df42f69f16820e8e9077e5/replay.json"
+          "replay": "../../runs/llm/20261126-095401-927812_gpt-6.2-astra_8cfbbc36fc5748b1a7ceff5d9a61b666/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261105-093522-447431_minimax-m3.1-flash_5b06ecab3ded4770bfdb3acc9fffd878/replay.json"
+          "replay": "../../runs/llm/20261126-095401-932939_k3.1-pro_9136765aeef347fa895a587b059c74cd/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261105-093522-448737_minimax-m3.1-flash_86a13627694e4d5e90ad48b8e3c941d7/replay.json"
+          "replay": "../../runs/llm/20261126-095401-963833_minimax-m3.1-flash_12df1a7fa11e483f87bf68e3961e3a79/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261105-093522-450098_minimax-m3.1-flash_c0be74da8de44373baaf4cd13dc0b684/replay.json"
+          "replay": "../../runs/llm/20261126-102323-634983_qwen4-max_c5474b785f89464ca5a0142e27a98b71/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261105-110247-966685_gpt-6-astra_27c65b8cfdd840f2b3455683a698bcf9/replay.json"
+          "replay": "../../runs/llm/20261126-122959-360063_qwen-3-8-flash-next-crucible_43468c0f689b4d1da14055dda66d084d/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261105-110247-966841_gpt-6-astra_946f5fa095a34654a4f48ac753d91d04/replay.json"
+          "replay": "../../runs/llm/20261126-124259-025091_gpt-6.2-sol_3e79d03795104f55a49a0bdf9ce84eac/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261105-110247-978168_gpt-6-astra_72d36c7a9b5d4fd3acf9eae2864d2178/replay.json"
+          "replay": "../../runs/llm/20261126-124259-028245_gpt-6.2-astra_c1f49ca70ba948758e1ce57744e96dc8/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261106-090502-781157_gpt-6.1-sol_75912e9bbf8241cc9612f41fa2a6bdf6/replay.json"
+          "replay": "../../runs/llm/20261126-141827-836431_gpt-6.2-sol_22f82b12bfce4bec8f5c85f327f2ec32/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261106-090502-784555_gpt-6.1-sol_02bd2a2cee34412ba2dfc9a1d0a95bf5/replay.json"
+          "replay": "../../runs/llm/20261126-141827-836952_gpt-6.2-astra_912678d3e6174b0ba929d015ff59060f/replay.json"
         },
         {
-          "replay": "../../runs/llm/20261106-090502-785758_gpt-6.1-sol_0ead393e3d274c9a95f752e1ed7c8cca/replay.json"
+          "replay": "../../runs/llm/20261126-153959-314084_k3.1-pro_f09f3d5e954640978d25e09d410865e0/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261126-154155-795251_gpt-6.2-astra_c1c785f75a1147b9b7f397aa8c8b11ff/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261126-154155-795256_gpt-6.2-sol_2e7379cc78704106b8c79d2b4fee9d81/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261127-092027-393845_LongCat-2.5_479b27c33a7b49ddb7933dadd9739ae6/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261127-092027-393888_LongCat-2.5_707a71a216494c9e9fe58e6ba19f9d31/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261127-092027-395741_LongCat-2.5_6357f670fcac4b3ca76f1d8c70c453de/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261127-145710-954975_glm-5.3-flash_0b7ad2b704b449358906193719a75f9b/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261128-094458-013880_glm-5.3-flash_3662499e571d4bffbed7dfe315073079/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261128-124443-760110_glm-5.3-flash_fd54372dc92b4792bc01c4aca4b282d7/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261127-145710-954898_glm-5.4_f5fd91b16e464db392167dfecd8685dc/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261128-094458-013969_glm-5.4_fe3e45903dc84002bc556cc2216800dc/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261128-124443-759809_glm-5.4_d7fc0ca49088492abda3b162620a299f/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261127-101125-368825_mimo-v2.6-flash_a8e2924f1b5e4c1fb5adb3d1a6933556/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261127-101125-369008_mimo-v2.6-flash_f9e04b131ccd4511a330ce779116dee1/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261127-101125-369188_mimo-v2.6-flash_f2f02e8e919d4f0cb8d34cf93b2fe83a/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261128-094528-163339_qwen3.8-flash_21c5c65a4e114d7b9d7c0c3aa0ff97f7/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261128-094528-164106_qwen3.8-flash_73712cdeee4243f8a0a9fb459d1d7829/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261128-094528-180313_qwen3.8-flash_ec74532e251f4a3795b920688895a4fa/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261128-175424-258038_glm-5.3_a3277bb6e8904cc0bb9ad775c78cb031/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261128-214654-903611_glm-5.3_fb07ecf186684afcb5b48cc34432244b/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261128-214654-917771_glm-5.3_9db910e46f804a17a288ca5c2447d291/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261127-150730-381701_k3-256k_7663c2a4a1f14ef9bf9b6948d5247861/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261128-094458-013266_k3-256k_bece70fd5fc04312ab847f9a235b72e0/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261128-175537-007039_k3-256k_827dd49294a046559ab437824a49a901/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261130-095535-522693_gpt-6.2-astra_751651df98a340eca6024a351561b43a/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261130-095535-522799_gpt-6.2-astra_314eb4021e46439e9810db1d6915d576/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261130-095535-523275_gpt-6.2-astra_ef0cfdb4d1c64f6ebe45c7e72a386b1a/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261130-095535-522592_gpt-6.2-sol_eebfb37f2653459c8f69339c43f9c932/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261130-095535-523235_gpt-6.2-sol_8697f97d1105479796c8067b40ff66c7/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261130-095535-523360_gpt-6.2-sol_17c897d0e2ec437583144ab1245e56cf/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261130-112346-623162_gpt-6.2-astra_54d82c1979504294a4cdd90fb9d8fe8b/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261130-112346-623195_gpt-6.2-astra_eebaef65927a4e59a0d7d164d8066913/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261130-112346-623286_gpt-6.2-astra_fd2842355d57466280defa69f23d553f/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261130-112346-623448_gpt-6.2-sol_cf8aa1c6488e4bad808d3560ec8ee0db/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261130-112346-623451_gpt-6.2-sol_59991077d7004999b3281dab96dd304a/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261130-112637-659568_gpt-6.2-sol_6a37b97adcb54f19ad41eb31f88a8abc/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-091352-129594_gpt-6-astra_13017a24c4e1490c8776b700a7bd153b/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-091352-130388_gpt-6-astra_ab2ac41135544b07a66c65ff02678cb0/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-091352-131158_gpt-6-astra_2f6994a2b9254e47822e0c93a3c01f22/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-160633-571241_gpt-6.2-sol_76fea2c56d5b43dca6dcc036403e6f6c/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-160633-579713_gpt-6.2-sol_c71a707762f54472b98dac8bbcb46565/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-161435-043931_gpt-6.2-sol_3b273c0963eb4b858976f09e8639451c/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-091352-129059_gpt-6.1-sol_b9f6cdc62bce412ca425f56f3e381867/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-091352-129550_gpt-6.1-sol_809f0632c4ce49a5b0e6aec2fd9dab1d/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-091352-130904_gpt-6.1-sol_e1038de6c0d242d1a7e1b216f67af1d2/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-173503-268247_gpt-6-astra_0688a10ff551472d84318b458b9ded71/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-173503-268715_gpt-6-astra_ca184a88d81341d989390e7727828c3b/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-173503-292899_gpt-6-astra_b96a6ed67cdc489badf1b1b421f83911/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-223844-749981_gpt-6-astra_f62b1ec3217a461fade6b87b41dc8495/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261202-000857-310364_gpt-6-astra_46f1808aa67d439799c025ca7d0f121e/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261202-013414-357281_gpt-6-astra_6d67066333264a89b9fa4781dfb6a7b2/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-223844-816726_gpt-6-astra_17e10d52ad0544d687fe244f89f11d4f/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-234947-105219_gpt-6-astra_c3a53df3f4124aaeaebeee2879e6e0d6/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261202-011834-967703_gpt-6-astra_6631953b4515443db11b385a3931197c/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-173503-285434_gpt-6.1-sol_5c23cb57ae414cde973a6b5ab5181d9d/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-173503-311106_gpt-6.1-sol_334a8896fdfd465b9b204f4ba8128025/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-174905-181420_gpt-6.1-sol_0b31298713f64e25b2dfbb214d3df013/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-223844-749979_gpt-6.1-sol_c40cd09f6a1b4fbbaa4015bacbd7f1fd/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261202-001348-171084_gpt-6.1-sol_25d1dea92c0b4f529e70fb6fb11b2cdb/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261202-023801-678928_gpt-6.1-sol_8e02cbe4dad3451ba018ddebae5b6915/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-223844-781028_gpt-6.1-sol_3b2402617978486d9fda9a6db0bb79d4/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-223844-915740_gpt-6.1-sol_eb51a61c177e4b2097833ba70bb201a0/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261202-011543-180740_gpt-6.1-sol_4131d1cfc9ce4ec5af6527b43893e2ec/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-223844-844665_gpt-6.1-sol_83483b9c830c428d874676ec34b81039/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-235002-826467_gpt-6.1-sol_6e85852a5292458cba531b175ffdac42/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261202-012132-549698_gpt-6.1-sol_a237821bea7d41c3b577c7a7ffad8f56/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-160633-575943_gpt-6.2-astra_f867a98bebdc4a9b8e32f1f1f6338d45/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-160633-588465_gpt-6.2-astra_58e57e853f624b3994330ef5b6c6807c/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-160633-609113_gpt-6.2-astra_292aec56198c42e8a1b90dc1fe5f45e6/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-223844-766432_gpt-6-astra_506046bb9467439db8785bb39559b29a/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261201-223844-847246_gpt-6-astra_ac6dd7329c974fb7b68ca4442d3be12b/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261202-004241-465812_gpt-6-astra_93c7be1f2a0a42df946c0cf472579c1b/replay.json"
         }
       ]
     },
