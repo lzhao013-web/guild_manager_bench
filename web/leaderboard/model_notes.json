@@ -105,6 +105,7 @@
   "glm-5.4 / max": "智谱编程接口 · 推理强度 max",
   "deepseek-v4.1-flash / max": "OpenCode Go 接入 · 推理强度 max",
   "minimax-m3.1-flash / max": "OpenCode Go 接入 · 推理强度 max",
+  "MiniMax-M4 / max": "MiniMax 官方 API · 推理强度 max",
   "LongCat-2.5": "美团 LongCat 官方 API",
   "qwen-3-8-flash-next-crucible / xhigh": "Crucible 版本 · Chat Completions 接口，推理强度 xhigh",
   "Ling-3.2-flash / xhigh": "蚂蚁百灵官方 API · 推理强度 xhigh",

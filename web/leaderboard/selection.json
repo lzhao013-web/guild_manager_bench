@@ -303,6 +303,15 @@
         },
         {
           "replay": "../../runs/llm/20261202-004241-465812_gpt-6-astra_93c7be1f2a0a42df946c0cf472579c1b/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261204-004944-676635_MiniMax-M4_7592631e32a24be788073c8aa3e0e463/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261204-091028-153332_MiniMax-M4_1097793ffcd9445ca432711e332e626c/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261204-091028-153404_MiniMax-M4_a5f9b4eb63bc4e3185fb2c5c7d60800b/replay.json"
         }
       ]
     },
@@ -319,6 +328,12 @@
         },
         {
           "replay": "../../runs/llm/20261103-151620-239639_LongCat-2.5/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261204-021835-601061_MiniMax-M4/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261204-021835-603806_MiniMax-M4/replay.json"
         }
       ]
     },
