@@ -312,6 +312,15 @@
         },
         {
           "replay": "../../runs/llm/20261204-091028-153404_MiniMax-M4_a5f9b4eb63bc4e3185fb2c5c7d60800b/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261204-204012-723152_Qwen4-35B-A3B_3a6f814f4a1b4c578bb053cc6f2a42d8/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261204-204012-724294_Qwen4-35B-A3B_ddd9e0e48a0b4d6f97d23f39f84be8d2/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261204-205040-367422_Qwen4-35B-A3B_f2374c637dba4b7abe024945b9416194/replay.json"
         }
       ]
     },
