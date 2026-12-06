@@ -321,6 +321,15 @@
         },
         {
           "replay": "../../runs/llm/20261204-205040-367422_Qwen4-35B-A3B_f2374c637dba4b7abe024945b9416194/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261205-160812-206982_qwen4-35b-a3b-atomicchat-q8-0_936c7ed89ad34ee684cb05e56f201bbc/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261205-160812-207207_qwen4-35b-a3b-atomicchat-q8-0_dbe32bcf8aab4343b53b25e6b5fa09e9/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261205-160812-208337_qwen4-35b-a3b-atomicchat-q8-0_a0ef1ecd69e143c5879799ab43e84062/replay.json"
         }
       ]
     },
