@@ -102,6 +102,7 @@
   "k3-256k / max": "Kimi 编程接口 · 256K 版本，推理强度 max",
   "qwen4-max": "阿里云百炼 API · 推理强度 max",
   "qwen4-35b-a3b-atomicchat-q8-0 / xhigh": "AtomicChat 破限版 · Q8_0 量化 · 推理强度 xhigh",
+  "qwen4-obliterated / xhigh": "本地部署 · Qwen4-35B-A3B Obliterated · Q8_0 量化 · 推理强度 xhigh",
   "qwen3.8-flash / max": "阿里云百炼 API · 推理强度 max",
   "glm-5.4 / max": "智谱编程接口 · 推理强度 max",
   "deepseek-v4.1-flash / max": "OpenCode Go 接入 · 推理强度 max",

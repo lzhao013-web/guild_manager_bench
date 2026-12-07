@@ -330,6 +330,15 @@
         },
         {
           "replay": "../../runs/llm/20261205-160812-208337_qwen4-35b-a3b-atomicchat-q8-0_a0ef1ecd69e143c5879799ab43e84062/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261206-234452-347286_qwen4-obliterated_fb51b69a1b1d4a54abca5de343eb9add/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261206-234452-347590_qwen4-obliterated_6bd6d66e8b5740d5a97a153ba302da09/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261206-234452-350880_qwen4-obliterated_00e4051895b645b59432942c49a2e57d/replay.json"
         }
       ]
     },
