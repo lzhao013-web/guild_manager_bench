@@ -106,6 +106,7 @@
   "qwen4-openuncensored / xhigh": "本地部署 · Qwen4-35B-A3B OpenUncensored · Q8_0 量化 · 推理强度 xhigh",
   "qwen4-35b-a3b-q8-0-bf16-engram / xhigh": "本地部署 · Qwen4-35B-A3B · Q8_0 量化 · BF16 Engram · 推理强度 xhigh",
   "Qwen4-35B-A3B-Unbound / xhigh": "本地部署 · Qwen4-35B-A3B Unbound · Q8_0 量化 · BF16 Engram · 推理强度 xhigh",
+  "thinkingcap-qwen4-35b-a3b-q8-0 / xhigh": "本地部署 · ThinkingCap Qwen4-35B-A3B · Q8_0 量化 · 推理强度 xhigh",
   "qwen3.8-flash / max": "阿里云百炼 API · 推理强度 max",
   "glm-5.4 / max": "智谱编程接口 · 推理强度 max",
   "deepseek-v4.1-flash / max": "OpenCode Go 接入 · 推理强度 max",

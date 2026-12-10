@@ -366,6 +366,15 @@
         },
         {
           "replay": "../../runs/llm/20261209-112407-403824_Qwen4-35B-A3B-Unbound_bc58d36fdb6241cea3b07b4d492c8eb7/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261210-115822-186998_thinkingcap-qwen4-35b-a3b-q8-0_02f381473c82405a8c886aba9c40fb84/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261210-115822-187523_thinkingcap-qwen4-35b-a3b-q8-0_e94357f7a4fb4fb6bee26b44bb12abf2/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261210-120600-749044_thinkingcap-qwen4-35b-a3b-q8-0_90baa8852cf049489e223b2563e6882f/replay.json"
         }
       ]
     },
