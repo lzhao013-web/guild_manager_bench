@@ -357,6 +357,15 @@
         },
         {
           "replay": "../../runs/llm/20261208-172611-374532_qwen4-35b-a3b-q8-0-bf16-engram_4541f06a953b43de8f2eea069d872288/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261209-112347-137821_Qwen4-35B-A3B-Unbound_f6f95c1af6784d95a20a2d1ca63ff6a6/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261209-112407-402691_Qwen4-35B-A3B-Unbound_6c5f7048ef4f48f8903bf9890eeec8c6/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261209-112407-403824_Qwen4-35B-A3B-Unbound_bc58d36fdb6241cea3b07b4d492c8eb7/replay.json"
         }
       ]
     },
