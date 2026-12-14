@@ -375,6 +375,15 @@
         },
         {
           "replay": "../../runs/llm/20261210-120600-749044_thinkingcap-qwen4-35b-a3b-q8-0_90baa8852cf049489e223b2563e6882f/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261214-201154-192403_deepseek-flash_426d9469d24b4ffc9d47891e44b2d028/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261214-201154-192404_deepseek-flash_cbb3d4c9e474405eb0a4e4834ade927f/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261214-201154-193128_deepseek-flash_45b3682762c141afb8afd7a26aeddd57/replay.json"
         }
       ]
     },
