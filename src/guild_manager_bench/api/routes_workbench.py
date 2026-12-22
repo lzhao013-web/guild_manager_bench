@@ -58,18 +58,18 @@ def workbench_router(manager: Workbench) -> APIRouter:
     async def list_profiles():
         try:
             return {"profiles": manager.api_profiles.list()}
-        except OSError as exc:
+        except (CredentialError, OSError) as exc:
             raise profile_error(exc) from None
 
     @router.post("/api-profiles", dependencies=[Depends(same_origin)], status_code=201)
-    async def create_profile(body: ProfileWrite):
+    def create_profile(body: ProfileWrite):
         try:
             return manager.api_profiles.save(body)
         except (ValueError, RuntimeError, OSError) as exc:
             raise profile_error(exc) from None
 
     @router.post("/api-profiles/{profile_id}/key", dependencies=[Depends(same_origin)])
-    async def read_profile_key(profile_id: str):
+    def read_profile_key(profile_id: str):
         try:
             connection = manager.api_profiles.resolve(profile_id)
             return JSONResponse(
@@ -80,14 +80,14 @@ def workbench_router(manager: Workbench) -> APIRouter:
             raise profile_error(exc) from None
 
     @router.put("/api-profiles/{profile_id}", dependencies=[Depends(same_origin)])
-    async def update_profile(profile_id: str, body: ProfileWrite):
+    def update_profile(profile_id: str, body: ProfileWrite):
         try:
             return manager.api_profiles.save(body, profile_id)
         except (KeyError, ValueError, RuntimeError, OSError) as exc:
             raise profile_error(exc) from None
 
     @router.delete("/api-profiles/{profile_id}", dependencies=[Depends(same_origin)])
-    async def delete_profile(profile_id: str):
+    def delete_profile(profile_id: str):
         try:
             manager.api_profiles.delete(profile_id)
             return {"deleted": True}
@@ -95,7 +95,7 @@ def workbench_router(manager: Workbench) -> APIRouter:
             raise profile_error(exc) from None
 
     @router.post("/api-profiles/import-history", dependencies=[Depends(same_origin)])
-    async def import_profiles():
+    def import_profiles():
         try:
             return import_local_history(manager.api_profiles)
         except (ValueError, RuntimeError, OSError) as exc:
@@ -109,13 +109,13 @@ def workbench_router(manager: Workbench) -> APIRouter:
             raise profile_error(exc) from None
 
     @router.post("/api-profiles/{profile_id}/models", dependencies=[Depends(same_origin)])
-    async def profile_models(profile_id: str):
+    def profile_models(profile_id: str):
         try:
             connection = manager.api_profiles.resolve(profile_id)
             connection = resolve_connection(
                 connection["provider"], connection["base_url"], connection["api_key"]
             )
-            return await asyncio.to_thread(fetch_models, connection)
+            return fetch_models(connection)
         except (KeyError, CredentialError, ModelCatalogError, ValueError, RuntimeError) as exc:
             raise profile_error(exc) from None
 

@@ -1,17 +1,31 @@
-"""可复用的 API 连接。元数据保存在工作台目录，密钥保存在系统凭证库。"""
+"""可复用的 API 连接。工作台元数据只引用凭证，不保存明文密钥。"""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
 import json
+import sys
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal, Protocol
-from uuid import uuid4
+from typing import Any, Literal
 from urllib.parse import urlsplit
+from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 
+from guild_manager_bench.api.credential_vault import (
+    CredentialError,
+    SystemdVault,
+    SystemVault,
+    Vault,
+)
 from guild_manager_bench.api.routes_llm_debug import _debug_agent
 from guild_manager_bench.api.workbench_lock import FileLease
 from guild_manager_bench.api.workbench_models import RunSpec
@@ -50,58 +64,6 @@ class ProfileWrite(ProfileConnection):
         return self
 
 
-class CredentialError(RuntimeError):
-    pass
-
-
-class Vault(Protocol):
-    def get(self, reference: str) -> str: ...
-    def set(self, reference: str, secret: str) -> None: ...
-    def delete(self, reference: str) -> None: ...
-
-
-class SystemVault:
-    service = "guild-manager-bench/api-profiles"
-
-    def get(self, reference: str) -> str:
-        import keyring
-        from keyring.errors import KeyringError
-
-        try:
-            secret = keyring.get_password(self.service, reference)
-        except KeyringError as exc:
-            raise CredentialError("无法访问系统凭证库，请使用保存配置时的系统用户") from exc
-        if not secret:
-            raise CredentialError("系统凭证库中的密钥不存在或为空，请重新填写并保存")
-        return secret
-
-    def set(self, reference: str, secret: str) -> None:
-        import keyring
-        from keyring.errors import KeyringError
-
-        try:
-            keyring.set_password(self.service, reference, secret)
-        except KeyringError as exc:
-            raise CredentialError(
-                "无法保存到系统凭证库，请配置可用的 keyring 后端。不会退回明文保存"
-            ) from exc
-
-    def delete(self, reference: str) -> None:
-        import keyring
-        from keyring.errors import KeyringError, PasswordDeleteError
-
-        try:
-            try:
-                keyring.delete_password(self.service, reference)
-            except PasswordDeleteError:
-                # 用户可能已经在系统凭证管理器中删除了旧凭证。
-                # 仅在确认不存在时视为清理完成，其它失败仍然报错。
-                if keyring.get_password(self.service, reference) is not None:
-                    raise
-        except KeyringError as exc:
-            raise CredentialError("无法删除系统凭证，请检查系统凭证库") from exc
-
-
 def resolve_connection(
     provider: Provider, base_url: str | None, api_key: str | None
 ) -> dict[str, Any]:
@@ -134,7 +96,9 @@ class ApiProfiles:
     def __init__(self, root: Path, vault: Vault | None = None) -> None:
         self.root = root
         self.path = root / "api_profiles.json"
-        self.vault = vault if vault is not None else SystemVault()
+        if vault is None:
+            vault = SystemdVault(root) if sys.platform == "linux" else SystemVault()
+        self.vault = vault
 
     def _read(self) -> list[dict[str, Any]]:
         if not self.path.exists():
@@ -149,9 +113,9 @@ class ApiProfiles:
         )
         temporary.replace(self.path)
 
-    @staticmethod
-    def public(profile: dict[str, Any]) -> dict[str, Any]:
-        return {
+    def public(self, profile: dict[str, Any]) -> dict[str, Any]:
+        reference = profile["credential_id"]
+        result = {
             key: profile[key]
             for key in (
                 "id",
@@ -164,7 +128,10 @@ class ApiProfiles:
                 "created_at",
                 "updated_at",
             )
-        } | {"credential_present": profile["credential_id"] is not None}
+        } | {"credential_present": reference is not None}
+        if reference and isinstance(self.vault, SystemdVault) and not self.vault.contains(reference):
+            result["credential_missing"] = True
+        return result
 
     def list(self) -> list[dict[str, Any]]:
         return [self.public(p) for p in self._read()]
@@ -186,6 +153,24 @@ class ApiProfiles:
             "model": profile["default_model"],
             "api_key": secret,
         }
+
+    def restore_credential(self, profile_id: str, secret: str | None) -> None:
+        """仅供显式迁移使用。传入 None 表示从旧凭证库读取，不修改旧库或配置。"""
+        if not isinstance(self.vault, SystemdVault):
+            raise CredentialError("仅 Linux 的 systemd 凭证库支持迁移")
+        with FileLease(self.root / "api_profiles.lock"):
+            try:
+                profile = self._get(profile_id)
+            except StopIteration:
+                raise CredentialError("配置已删除，请重新检查待迁移列表") from None
+            reference = profile["credential_id"]
+            if not reference or self.vault.contains(reference):
+                raise CredentialError("配置已更改，请重新检查待迁移列表")
+            if secret is None:
+                secret = SystemVault().get(reference)
+            if fingerprint(profile["provider"], profile["base_url"], secret) != profile["fingerprint"]:
+                raise CredentialError("密钥与原配置不匹配。更换密钥请在工作台编辑配置")
+            self.vault.set(reference, secret)
 
     def save(self, request: ProfileWrite, profile_id: str | None = None) -> dict[str, Any]:
         self.root.mkdir(parents=True, exist_ok=True)

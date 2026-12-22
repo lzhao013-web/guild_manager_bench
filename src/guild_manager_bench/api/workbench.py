@@ -286,6 +286,8 @@ class Workbench:
         if required:
             raise RecoveryConfirmationRequired(required)
         prepared = []
+        # 一个批次中的同一配置只解密一次，不跨批次缓存凭证。
+        connections = {}
         for index, spec in enumerate(request.runs):
             if spec.preset not in self.presets:
                 raise ValueError(f"未知 preset：{spec.preset}")
@@ -294,7 +296,9 @@ class Workbench:
                 payload["api_key"] = spec.api_key.get_secret_value()
             if spec.profile_id:
                 try:
-                    connection = self.api_profiles.resolve(spec.profile_id)
+                    if spec.profile_id not in connections:
+                        connections[spec.profile_id] = self.api_profiles.resolve(spec.profile_id)
+                    connection = connections[spec.profile_id]
                 except KeyError as exc:
                     raise ValueError("API 配置已不存在，请重新选择配置或切换为自定义连接") from exc
                 payload.update(provider=connection['provider'], base_url=connection['base_url'], api_key=connection['api_key'],

@@ -267,6 +267,13 @@ it("配置列表失败时保留引用并报错，不把连接悄悄改成自定�
     expect(screen.queryByLabelText("API Key")).not.toBeInTheDocument();
 });
 
+it("Linux 旧配置缺少密文时显示待迁移，而非已保存或使用环境变量", () => {
+    render(<Theme><ApiProfilesPanel profiles={[{ ...profile, credential_missing: true }]} loading={false} onChanged={vi.fn()} onUse={vi.fn()} /></Theme>);
+    expect(screen.getByText("待迁移或补录")).toBeVisible();
+    expect(screen.queryByText("已保存")).not.toBeInTheDocument();
+    expect(screen.queryByText("使用环境变量")).not.toBeInTheDocument();
+});
+
 function renderProfileEditor() {
     const changed = vi.fn();
     render(<Theme><ApiProfilesPanel profiles={[profile]} loading={false} onChanged={changed} onUse={vi.fn()} /></Theme>);

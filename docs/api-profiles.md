@@ -8,7 +8,7 @@
 2. 模型可以手动填写，也可以点击“获取模型”，再从输入框的建议列表中选择。
 3. 点击“保存 API 配置”。在新建实验或续跑的每个模型行中，从“API 配置”下拉框选择已保存的连接，不必重新填写地址和密钥。
 
-新建实验中的自定义连接也有“保存此 API 配置”按钮。仅输入密钥并启动运行不会自动持久保存密钥，只有明确保存配置才会写入系统凭证库。
+新建实验中的自定义连接也有“保存此 API 配置”按钮。仅输入密钥并启动运行不会自动持久保存密钥，只有明确保存配置才会加密保存密钥。
 
 点击“编辑 / 模型”后，API Key 输入框会自动填入已保存的密钥，可直接查看、修改并保存。不修改 Key 时可直接保存其它字段。清空输入框再保存会移除已保存的 Key，改用服务端环境变量，不再需要勾选清除选项。未单独保存 Key 的配置保持空白，不会将环境变量中的 Key 填入编辑框。
 
@@ -58,8 +58,8 @@ uv run python -m guild_manager_bench.api.api_history --import
 ## 密钥与存储
 
 - 配置元数据位于 `runs/.workbench/api_profiles.json`，包括名称、地址、默认模型、历史模型和凭证引用，不含明文密钥。
-- 密钥通过 `keyring` 保存到当前系统用户的凭证库。当前 Windows 环境使用 Windows Credential Vault。
-- 无可用系统凭证后端时，保存会报错，不会退回明文 JSON 文件。无桌面 Linux 环境需要先配置可用的系统凭证后端。
+- Linux 默认使用 `systemd-creds` 加密保存密钥。其他系统继续通过 `keyring` 使用当前用户的系统凭证库，例如 Windows Credential Vault。
+- 凭证后端不可用、密文缺失或解密失败时，工作台会报错。不会将密钥写入明文文件，也不会给绑定了凭证的配置改用环境变量。
 - 配置列表和保存响应不返回密钥，也不返回内部凭证引用或查重指纹。打开编辑窗口时，通过同源 POST `/api/workbench/api-profiles/{id}/key` 读取 Key，响应设置 `Cache-Control: no-store`。读取不向模型服务发起请求。
 - 编辑窗口中的 Key 是明文，请注意屏幕共享和截图。应用不将 Key 写入浏览器本地存储、会话存储、运行配置 JSON 或进程命令行。关闭编辑窗口后不保留表单状态。
 - 使用不同系统账号运行服务时，需要在该账号下重新保存凭证。仅复制元数据 JSON 不会迁移密钥。
@@ -68,10 +68,34 @@ uv run python -m guild_manager_bench.api.api_history --import
 
 工作台仍是可信本机工具，不提供用户认证，不应直接暴露到公网。更新代码和安装依赖后，需要重启已有 Web 服务才能启用新的 API 路由。重启会停止受控任务，请先等待当前任务完成或确认检查点。
 
+## Linux 无桌面部署与旧凭证迁移
+
+需要 systemd 259 或更高版本以及可用的用户凭证加解密服务。工作台使用 `systemd-creds --user` 和主机密钥加密，解密时用 `--refuse-null` 拒绝空密钥。日常保存和读取不访问 KWallet，不需要图形会话。启动工作台和执行迁移时，请使用同一台机器上的同一系统账号，不要用 `sudo`。
+
+密文位于 `runs/.workbench/credentials/`，新建目录权限为 `0700`，每个密文文件权限为 `0600`。每次写入前先验证解密结果。仅复制配置和密文到其他机器或丢失主机密钥后，需重新填写 API Key。加密保护静态文件，不能阻止当前系统用户或有权访问工作台的人读取密钥。请限制工作台的网络访问范围。
+
+升级后，有凭证引用但缺少密文的配置显示“待迁移或补录”。在项目根目录先查看待处理列表：
+
+```sh
+.venv/bin/python -m guild_manager_bench.api.migrate_credentials
+```
+
+按情况选择一种方式：
+
+```sh
+# 原系统凭证库已解锁：复制原凭证，不删除旧库中的密钥
+.venv/bin/python -m guild_manager_bench.api.migrate_credentials --from-keyring
+
+# 仅能使用 SSH：在交互终端隐藏输入每份配置原来的 API Key，直接回车可跳过
+.venv/bin/python -m guild_manager_bench.api.migrate_credentials --prompt
+```
+
+两种方式都按原配置校验密钥指纹，只补齐缺少的密文，不修改配置 ID、模型或地址。没有独立密钥的配置不参与迁移。中断后可以重复执行，已生成的密文不会被覆盖。需要更换密钥或修复损坏的密文时，在“编辑 / 模型”中填写新密钥并保存。迁移后刷新工作台即可，无需再次重启服务。
+
 ## 验证
 
 ```powershell
-uv run pytest tests/test_api_profiles.py tests/test_api_profile_security.py -q --basetemp=runs/.pytest-api-profiles
+uv run pytest tests/test_api_profiles.py tests/test_api_profile_security.py tests/test_linux_credentials.py -q --basetemp=runs/.pytest-api-profiles
 npm run test:workbench
 npm run build
 uv run --with playwright python -X utf8 tests/frontend/smoke_api_profiles.py

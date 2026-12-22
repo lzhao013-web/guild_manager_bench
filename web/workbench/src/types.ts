@@ -38,6 +38,7 @@ export interface ApiProfile {
     default_model: string | null;
     known_models: string[];
     credential_present: boolean;
+    credential_missing?: boolean;
     source: string;
     created_at: string;
     updated_at: string;

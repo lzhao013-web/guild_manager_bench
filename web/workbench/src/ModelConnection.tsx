@@ -182,9 +182,11 @@ export function ModelConnection({
                         <span>
                             {!selected
                                 ? "配置尚未加载"
-                                : selected.credential_present
-                                  ? "使用已保存的 API Key"
-                                  : "使用服务端环境配置"}
+                                : selected.credential_missing
+                                  ? "请先迁移或补录 API Key"
+                                  : selected.credential_present
+                                    ? "使用已保存的 API Key"
+                                    : "使用服务端环境配置"}
                         </span>
                     </div>
                 )}

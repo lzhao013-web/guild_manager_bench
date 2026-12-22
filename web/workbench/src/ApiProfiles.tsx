@@ -181,9 +181,11 @@ export function ApiProfilesPanel({
                                             "服务端环境配置"}
                                     </td>
                                     <td>
-                                        {profile.credential_present
-                                            ? "已保存"
-                                            : "使用环境变量"}
+                                        {profile.credential_missing
+                                            ? "待迁移或补录"
+                                            : profile.credential_present
+                                              ? "已保存"
+                                              : "使用环境变量"}
                                     </td>
                                     <td>
                                         <div className="api-profile-actions">
@@ -323,7 +325,7 @@ export function ApiProfilesPanel({
                         导入本机命令历史中的 API？
                     </AlertDialog.Title>
                     <AlertDialog.Description>
-                        从 PowerShell、Bash 和 Zsh 的命令历史中提取本项目用过的 API 配置，并将密钥保存在系统凭证库中。不会执行历史命令或连接其中的服务。重复配置会跳过。
+                        从 PowerShell、Bash 和 Zsh 的命令历史中提取本项目用过的 API 配置，并在服务端加密保存密钥。不会执行历史命令或连接其中的服务。重复配置会跳过。
                     </AlertDialog.Description>
                     <div className="dialog-footer">
                         <AlertDialog.Cancel>
