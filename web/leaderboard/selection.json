@@ -368,6 +368,24 @@
           "replay": "../../runs/llm/20261209-112407-403824_Qwen4-35B-A3B-Unbound_bc58d36fdb6241cea3b07b4d492c8eb7/replay.json"
         },
         {
+          "replay": "../../runs/llm/20261210-105400-105044_step-5_df0967c4214f414485998ad89fd93f90/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261210-105400-105224_muse-ember-1.1-free_533f462bbc7841e39b373ca0c47555d6/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261210-105400-106667_muse-ember-1.1-free_c22943fc41634ede9fb5cc0ace91f8cf/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261210-105400-106691_step-5_3d954098af304d33b107cdb9385b7580/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261210-105400-107216_step-5_722506c474d94d1db47cc487eb87472b/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261210-105400-107964_muse-ember-1.1-free_1c6323ff58cc487b9328ee8dffef133d/replay.json"
+        },
+        {
           "replay": "../../runs/llm/20261210-115822-186998_thinkingcap-qwen4-35b-a3b-q8-0_02f381473c82405a8c886aba9c40fb84/replay.json"
         },
         {
@@ -377,6 +395,24 @@
           "replay": "../../runs/llm/20261210-120600-749044_thinkingcap-qwen4-35b-a3b-q8-0_90baa8852cf049489e223b2563e6882f/replay.json"
         },
         {
+          "replay": "../../runs/llm/20261212-084312-743346_gpt-6.3-astra_40a70e2bf2434ea39877d02c8b440a9b/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261212-084312-743425_gpt-6.3-astra_98d11a45b6cf417ca6b54232f748fc91/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261212-084312-747085_gpt-6.3-astra_0c4a7d8eaa934893be16e58b6e3326e7/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261212-102029-348287_gpt-6.3-astra_ffee2813f4a345eb8e9333e451bff57f/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261212-102029-353801_gpt-6.3-astra_a4ee0fab36134bda9cc5e1a1d50cd7f8/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261212-102029-355446_gpt-6.3-astra_7701dd6fe7284a9b985fd51671df2fa9/replay.json"
+        },
+        {
           "replay": "../../runs/llm/20261214-201154-192403_deepseek-flash_426d9469d24b4ffc9d47891e44b2d028/replay.json"
         },
         {
@@ -384,6 +420,24 @@
         },
         {
           "replay": "../../runs/llm/20261214-201154-193128_deepseek-flash_45b3682762c141afb8afd7a26aeddd57/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261222-105500-778434_k3.2-flash_e83f66b98982410c92469656aa217401/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261222-105500-781324_k3.2-flash_d424bfb142bc471885be3214566ac26c/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261222-105500-783975_k3.2-flash_da8acff941434e5fb69e81b41cd352b9/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261223-120551-104042_Muse-Glimmer-1.5-30B_a82a79d1980a4e2f87014c0b20926521/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261223-120551-104043_Muse-Glimmer-1.5-30B_a55f360dca9f4637b0c004c98c4c988d/replay.json"
+        },
+        {
+          "replay": "../../runs/llm/20261223-120551-104051_Muse-Glimmer-1.5-30B_f9b86502d2ab4a05a6509d2a33120b50/replay.json"
         }
       ]
     },
